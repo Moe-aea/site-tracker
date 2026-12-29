@@ -1,0 +1,2 @@
+import { defineConfig } from 'vite'; import { viteSingleFile } from 'vite-plugin-singlefile'; import fs from 'node:fs'; import crypto from 'node:crypto';
+export default defineConfig({ base: './', build: { chunkSizeWarningLimit: 4000 }, worker: { format: 'iife' }, plugins: [viteSingleFile(), { name: 'sw', closeBundle() { const id = crypto.createHash('sha1').update(fs.readFileSync('dist/index.html')).digest('hex').slice(0, 10); fs.writeFileSync('dist/sw.js', fs.readFileSync('public/sw.js', 'utf8').replace('__BUILD__', id)); } }] });

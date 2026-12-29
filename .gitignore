@@ -1,0 +1,9 @@
+node_modules
+dist
+deliver
+*.zip
+*.xlsx
+*.dwg
+*.dxf
+!samples/*.dxf
+!tests/entities.dxf
