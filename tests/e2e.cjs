@@ -6,8 +6,8 @@ const errs = [], ext = new Set(); let url, b;
 const jpg = path.join(root, 'public/icon-512.png'), fresh = `${out}/fresh.png`;
 async function flow(name, f) { // each flow has its own browser profile, so flows can run at the same time
   const ctx = await b.newContext({ ...devices['Pixel 7'], permissions: ['geolocation'], geolocation: { latitude: 25.3084, longitude: 51.3667, accuracy: 6 }, acceptDownloads: true }); ctx.setDefaultTimeout(6000);
-  await ctx.route(/tile\.openstreetmap/, r => r.abort());
-  const p = await ctx.newPage(); p.on('pageerror', e => errs.push(name + ': ' + e.message)); p.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED/.test(m.text())) errs.push(name + ': ' + m.text()); }); p.on('request', r => { if (/^https?:/.test(r.url()) && !r.url().startsWith(url)) ext.add(new URL(r.url()).host); });
+  await ctx.route(/tile\.openstreetmap|arcgisonline/, r => r.abort());
+  const p = await ctx.newPage(); p.on('pageerror', e => errs.push(name + ': ' + e.message)); p.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED|status of 404/.test(m.text())) errs.push(name + ': ' + m.text()); }); p.on('request', r => { if (/^https?:/.test(r.url()) && !r.url().startsWith(url)) ext.add(new URL(r.url()).host); });
   const btn = (n, exact = true) => p.getByRole('button', { name: n, exact }), shot = n => p.screenshot({ path: `${out}/${n}.png` });
   const find = async q => { await btn('Find item').click(); await p.getByLabel('Search items').fill(q); await p.locator('dialog button.item').first().click(); await p.waitForTimeout(600); };
   const choose = async (loc, file) => { const [fc] = await Promise.all([p.waitForEvent('filechooser'), loc.click()]); await fc.setFiles(file); };
@@ -45,6 +45,12 @@ flow('layers', async ({ p, ctx, btn, shot, find, choose, step, nameItem, addPhot
   // layers
   await btn('Layers').click(); await btn('Only this').nth(1).click(); await p.waitForTimeout(400); assert.equal(await p.locator('.pin').count(), 1); await shot('7-layers'); await btn('Show all').click(); await p.waitForTimeout(400); assert.equal(await p.locator('.pin').count(), 4); await btn('Close').first().click(); step('discipline switches filter layout and pins');
 }),
+flow('satellite', async ({ p, ctx, btn, shot, find, step }) => {
+  const hits = []; await ctx.route(/arcgisonline/, r => { const u = r.request().url(); hits.push(u); if (/\/tile\/(1[89])\//.test(u)) return r.fulfill({ status: 404 }); r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#5b5140"/></svg>' }); });
+  assert.equal(await btn('Satellite view').getAttribute('aria-pressed'), 'true'); await btn('Satellite view').click(); assert.equal(await btn('Satellite view').getAttribute('aria-pressed'), 'false'); await p.waitForTimeout(300); await btn('Satellite view').click(); await p.waitForTimeout(500); assert.ok(hits.length && hits.every(u => /\/tile\/\d+\/\d+\/\d+\?blankTile=false$/.test(u))); await find('GV-02'); assert.ok(hits.some(u => /tile\/19\//.test(u)) && hits.some(u => /tile\/17\//.test(u))); assert.ok(await p.locator('.leaflet-tile img').first().evaluate(i => i.naturalWidth > 0)); await shot('13-satellite');
+  const href = await p.getByRole('link', { name: 'Open in Google Earth' }).getAttribute('href'); assert.ok(/^https:\/\/earth\.google\.com\/web\/search\/25\.30\d+,51\.36\d+$/.test(href), href);
+  await p.reload(); await p.waitForSelector('.pin'); assert.equal(await btn('Satellite view').getAttribute('aria-pressed'), 'true'); step('satellite view draws, is remembered, and items link to Google Earth');
+}),
 flow('revision', async ({ p, ctx, btn, shot, find, choose, step, nameItem, addPhotoRecord, saved }) => {
   let s; await nameItem(); await addPhotoRecord(); await saved(); await btn('Close').first().click();
   // replace file
@@ -66,8 +72,8 @@ flow('data', async ({ p, ctx, btn, shot, find, choose, step, nameItem, addPhotoR
   await p.evaluate(() => navigator.serviceWorker.ready); await p.waitForTimeout(500); await ctx.setOffline(true); await p.reload(); await p.waitForSelector('.pin'); assert.equal(await p.locator('.pin').count(), 5); step('works offline after reload'); await ctx.setOffline(false);
 }),
 (async () => {
-  const c2 = await b.newContext({ viewport: { width: 1280, height: 800 } }); await c2.route(/openstreetmap/, r => r.abort()); const f = await c2.newPage(); f.on('pageerror', e => errs.push('file: ' + e.message)); c2.setDefaultTimeout(6000); await f.goto('file://' + root + '/dist/index.html'); await f.getByRole('button', { name: 'Try the sample project' }).click(); await f.waitForSelector('.pin'); await f.waitForTimeout(500); await f.locator('.pin.Overdue').click(); await f.waitForTimeout(400); await f.screenshot({ path: `${out}/12-desktop.png` }); await f.reload(); await f.waitForSelector('.pin'); console.log('ok  [disk] opens from disk on a computer and keeps data');
+  const c2 = await b.newContext({ viewport: { width: 1280, height: 800 } }); await c2.route(/openstreetmap|arcgisonline/, r => r.abort()); const f = await c2.newPage(); f.on('pageerror', e => errs.push('file: ' + e.message)); c2.setDefaultTimeout(6000); await f.goto('file://' + root + '/dist/index.html'); await f.getByRole('button', { name: 'Try the sample project' }).click(); await f.waitForSelector('.pin'); await f.waitForTimeout(500); await f.locator('.pin.Overdue').click(); await f.waitForTimeout(400); await f.screenshot({ path: `${out}/12-desktop.png` }); await f.reload(); await f.waitForSelector('.pin'); console.log('ok  [disk] opens from disk on a computer and keeps data');
 })()]);
   console.log('external hosts contacted:', [...ext]); console.log('page errors:', errs); await b.close(); srv.close();
-  const bad = res.filter(r => r.status === 'rejected'); bad.forEach(r => console.error('FAIL', r.reason.message)); if (bad.length || errs.length || [...ext].join() !== 'tile.openstreetmap.org') process.exit(1); console.log('ALL FLOWS PASSED');
+  const bad = res.filter(r => r.status === 'rejected'); bad.forEach(r => console.error('FAIL', r.reason.message)); if (bad.length || errs.length || [...ext].sort().join() !== 'services.arcgisonline.com,tile.openstreetmap.org') process.exit(1); console.log('ALL FLOWS PASSED');
 })();

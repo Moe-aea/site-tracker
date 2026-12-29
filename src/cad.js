@@ -36,6 +36,7 @@ export const CadLayer = L.GridLayer.extend({
           g.moveTo(p[0]*k-ox, p[1]*k-oy); for (let j = 2; j < p.length; j += 2) g.lineTo(p[j]*k-ox, p[j+1]*k-oy);
         }
       }
+      if (this.options.halo) { const w = g.lineWidth; g.lineWidth = w + 3.5; g.strokeStyle = 'rgba(255,255,255,.9)'; g.stroke(); g.lineWidth = w; g.strokeStyle = d.color; }
       g.stroke();
       if (s.ft) for (const n of s.ft.search(...q)) {
         const t = s.texts[n], px = t.h * k; if (px < 7 || d.hide?.[t.l]) continue;

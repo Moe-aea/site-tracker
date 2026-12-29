@@ -22,3 +22,6 @@ QND95 / Qatar National Grid (EPSG:2932), Qatar 1974 / Qatar National Grid (EPSG:
 
 ## Hosting
 GitHub Pages serves the `docs/` folder of `main`. After a change: `npm run build`, copy `dist/` over `docs/`, commit and push. Never commit project drawings, exports or backups: this repository is public.
+
+## Base maps
+Satellite pictures come from Esri World Imagery and streets from OpenStreetMap, both without a key. The visible map area is requested from that service; no project data is sent. Google satellite tiles are not used: they need a Google billing account and may not be stored offline.

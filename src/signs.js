@@ -11,7 +11,7 @@ const make = (html) => { const t = document.createElement('template'); t.innerHT
 export const sign = k => make(`<svg class="sg" viewBox="0 0 36 34" aria-hidden="true">${FACE[k]}</svg>`);
 const ICON = {
   map: '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14"/>', records: '<path d="M12 21v-7M12 2l6 6-6 6-6-6zM8 21h8"/>', docs: '<path d="M6 2h8l4 4v16H6zM14 2v4h4M9 12h6M9 16h6"/>', project: '<path d="M3 21h18M5 21V9l7-5 7 5v12M10 21v-6h4v6"/>',
-  layers: '<path d="M12 3l9 5-9 5-9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5"/>', find: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>', locate: '<circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>', close: '<path d="M5 5l14 14M19 5L5 19"/>', camera: '<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/>'
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 4 6 4 9s-1 6-4 9c-3-3-4-6-4-9s1-6 4-9z"/>', layers: '<path d="M12 3l9 5-9 5-9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5"/>', find: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>', locate: '<circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>', close: '<path d="M5 5l14 14M19 5L5 19"/>', camera: '<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/>'
 };
 export const icon = k => make(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`);
 const post = (x, y, s, k) => `<g transform="translate(${x} ${y}) scale(${s}) translate(-18 -50)"><path d="M18 50l26 5" stroke="#0008" stroke-width="3" stroke-linecap="round"/>${POST}${FACE[k]}</g>`;

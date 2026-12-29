@@ -43,7 +43,7 @@ async function load() {
 }
 function render() {
   $('#nav').replaceChildren(...[['map', 'Map'], ['records', 'Records'], ['docs', 'Documents'], ['project', 'Project']].map(([k, t]) => h('button' + (S.tab === k ? '.on' : ''), { onclick: () => go(k), 'aria-current': S.tab === k ? 'page' : null }, icon(k), t)));
-  $('#tools').replaceChildren(...(S.pid ? [h('button.find', { onclick: () => pickItem('Find an item', i => selectItem(i.d.id, i.no, true)), 'aria-label': 'Find item' }, icon('find'), 'Find an item'), h('button.icon', { onclick: layersSheet, 'aria-label': 'Layers', title: 'Layers' }, icon('layers')), h('button.icon', { onclick: guard(locate), 'aria-label': 'My location', title: 'My location' }, icon('locate')), strip()] : []));
+  $('#tools').replaceChildren(...(S.pid ? [h('button.find', { onclick: () => pickItem('Find an item', i => selectItem(i.d.id, i.no, true)), 'aria-label': 'Find item' }, icon('find'), 'Find an item'), h('button.icon', { onclick: layersSheet, 'aria-label': 'Layers', title: 'Layers' }, icon('layers')), h('button.icon', { onclick: guard(locate), 'aria-label': 'My location', title: 'My location' }, icon('locate')), h('button.icon' + (baseKind() === 'satellite' ? '.on' : ''), { 'aria-label': 'Satellite view', title: 'Satellite view', 'aria-pressed': String(baseKind() === 'satellite'), onclick: guard(async e => { const on = baseKind() !== 'satellite', b = e.currentTarget; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); await useBase(on ? 'satellite' : 'street'); }) }, icon('globe')), strip()] : []));
   const v = $('#view'), show = S.tab !== 'map' || !S.pid, was = $('main').className; v.hidden = !show; v.className = S.pid ? '' : 'cover'; $('main').className = show && S.pid ? 'split' : ''; if (was !== $('main').className) map.invalidateSize({ animate: false }); if (show) { const y = v.scrollTop; v.replaceChildren(...[].concat(!S.pid ? welcome() : S.tab === 'records' ? recordsView() : S.tab === 'docs' ? docsView() : projectView()).flat(9).filter(Boolean)); v.scrollTop = y; }
   drawPins(); cadLayer.redraw();
 }
@@ -68,12 +68,27 @@ function initMap() {
     if (hits.length === 1) return selectItem(hits[0].did, hits[0].no, false, ll);
     if (hits.length) return sheet('Which item?', h('p.mute', 'More than one item is at this point.'), h('ul.list', hits.map(x => info(x.did, x.no)).map(i => itemRow(i, () => selectItem(i.d.id, i.no, false, ll)))), h('p', h('button', { onclick: () => recordForm(null, { ll }) }, 'Add record here without an item')));
     sel = L.circleMarker(ll, { radius: 7, color: '#0b7285', weight: 3 }).addTo(map);
-    sheet('Selected point', coordsDl(ll), h('p.mute', 'No CAD item at this point.'), h('button.primary', { onclick: () => recordForm(null, { ll }) }, 'Add record here'));
+    sheet('Selected point', coordsDl(ll), earth(ll), h('p.mute', 'No CAD item at this point.'), h('button.primary', { onclick: () => recordForm(null, { ll }) }, 'Add record here'));
   }));
 }
+const SAT_ZOOM = 19, SAT = 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false', baseKind = () => S.meta.base || 'satellite';
+// Where the closest imagery does not exist, the next coarser picture is enlarged instead of leaving a gap.
+const Imagery = L.TileLayer.extend({
+  createTile(c, done) {
+    const box = h('div'), img = h('img', { alt: '' }), S0 = this.getTileSize().x, z0 = this._getZoomForUrl(); let up = 0; box.style.overflow = 'hidden'; img.style.position = 'absolute';
+    const url = () => L.Util.template(this._url, { z: z0 - up, x: c.x >> up, y: c.y >> up }), go = () => { const k = 2 ** up; img.style.width = img.style.height = S0 * k + 'px'; img.style.left = -(c.x % k) * S0 + 'px'; img.style.top = -(c.y % k) * S0 + 'px'; img.src = url(); };
+    img.onload = () => done(null, box); img.onerror = () => { if (up < 4 && navigator.onLine) { up++; go(); } else { img.remove(); done(new Error('No imagery'), box); } };
+    box.append(img); go(); return box;
+  },
+  _abortLoading() {}, _onTileRemove() {}
+});
+const useBase = async k => { await meta('base', k); setBase(); };
+const earth = ll => h('p', h('a.ext', { href: `https://earth.google.com/web/search/${ll.lat.toFixed(7)},${ll.lng.toFixed(7)}`, target: '_blank', rel: 'noopener noreferrer' }, icon('globe'), 'Open in Google Earth'), h('small', 'Sends only this position to Google.'));
 function setBase() {
-  base?.remove(); base = null; const b = S.meta.base || 'street', c = S.meta.baseUrl;
+  base?.remove(); base = null; const b = baseKind(), c = S.meta.baseUrl;
   if (b === 'street') base = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxNativeZoom: 19, maxZoom: 24, attribution: '© OpenStreetMap contributors', referrerPolicy: 'strict-origin-when-cross-origin' });
+  if (b === 'satellite') base = new Imagery(SAT, { maxNativeZoom: SAT_ZOOM, maxZoom: 24, attribution: 'Powered by Esri. Sources: Esri, Vantor, Earthstar Geographics, and the GIS User Community' });
+  if (cadLayer.options.halo !== (b === 'satellite')) { cadLayer.options.halo = b === 'satellite'; cadLayer.redraw(); }
   if (b === 'custom' && c?.url) base = L.tileLayer(c.url, { maxNativeZoom: 19, maxZoom: 24, attribution: c.attr ? h('i', c.attr).innerHTML : '' });
   base?.setZIndex(1).addTo(map);
 }
@@ -93,15 +108,16 @@ async function locate() {
 function layersSheet() {
   const save = guard(async d => { await db.put('disciplines', d); refreshStrip(); drawPins(); cadLayer.redraw(); });
   const set = guard(async (k, f) => { for (const d of discs()) d[k] = f(d); await db.write(discs().map(d => ['disciplines', 'put', d])); layersSheet(); refreshStrip(); drawPins(); cadLayer.redraw(); });
-  const b = S.meta.base || 'street';
+  const b = baseKind();
   sheet('Layers', h('h3', 'Disciplines'), !discs().length && h('p', 'No disciplines yet. Add them under Project.'),
     discs().length > 0 && h('div.chips', h('button', { onclick: async () => { await set('showCad', () => true); await set('showPins', () => true); } }, 'Show all'), h('button', { onclick: async () => { await set('showCad', () => false); await set('showPins', () => false); } }, 'Hide all')),
     discs().map(d => h('div.disc', h('div.row', h('span.nm.grow', sw(d), d.name), h('button', { onclick: async () => { await set('showCad', x => x.id === d.id); await set('showPins', x => x.id === d.id); } }, 'Only this')),
       h('div.row', h('label.check.grow', h('input', { type: 'checkbox', checked: d.showCad, disabled: !d.file, onchange: e => { d.showCad = e.target.checked; save(d); } }), d.file ? `Layout (Rev ${d.file.rev || '–'})` : 'No file yet'), h('label.check.grow', h('input', { type: 'checkbox', checked: d.showPins !== false, onchange: e => { d.showPins = e.target.checked; save(d); } }), 'Pins')),
       d.file && h('details', h('summary', 'CAD layers'), Object.keys(S.geo.get(d.id)?.layers || {}).sort().map(l => h('label.check', h('input', { type: 'checkbox', checked: !d.hide?.[l], onchange: e => { d.hide = { ...d.hide, [l]: !e.target.checked }; save(d); } }), l))))),
     h('h3', 'Pins by status'), h('div.row', Object.keys(S.pinSt).map(k => h('label.check', h('input', { type: 'checkbox', checked: S.pinSt[k], onchange: e => { S.pinSt[k] = e.target.checked; drawPins(); } }), badge(k)))),
-    h('h3', 'Base map'), h('select', { value: b, 'aria-label': 'Base map', onchange: async e => { await meta('base', e.target.value); setBase(); layersSheet(); } }, opts([['street', 'Street map (OpenStreetMap)'], ['none', 'None'], ['custom', 'Other tile service']])),
+    h('h3', 'Base map'), h('select', { value: b, 'aria-label': 'Base map', onchange: guard(async e => { await useBase(e.target.value); render(); layersSheet(); }) }, opts([['street', 'Street map (OpenStreetMap)'], ['satellite', 'Satellite (Esri World Imagery)'], ['none', 'None'], ['custom', 'Other tile service']])),
     h('small', 'The map service sees which area you are viewing. It never receives your drawings, records or photos. Choose None to send nothing.'),
+    b === 'satellite' && h('p.mute', 'Pictures may be months or years old and can sit a few metres off. Use them to find your way, not to measure or set out.'),
     b === 'custom' && (() => { const u = h('input', { value: S.meta.baseUrl?.url || '', placeholder: 'https://…/{z}/{x}/{y}.png' }), a = h('input', { value: S.meta.baseUrl?.attr || '' }); return h('div', field('Tile address', u, 'Check that the provider’s terms and price suit you before using it.'), field('Credit line', a), h('button', { onclick: guard(async () => { if (!/^https:\/\/.+\{z\}/.test(u.value)) throw new Error('Enter an https address containing {z}, {x} and {y}.'); await meta('baseUrl', { url: u.value.trim(), attr: a.value.trim() }); setBase(); toast('Base map updated'); }) }, 'Apply')); })());
 }
 
@@ -128,7 +144,7 @@ function selectItem(did, no, zoom, ll) {
     h('div.acts', h('button.primary.go', { onclick: guard(() => start('camera')) }, icon('camera'), 'Take photo'), h('button', { onclick: () => start() }, 'Add record'), h('button', { onclick: () => linkSheet(did, no) }, 'Link a document')),
     h('h3', 'Show related'), relatedList(r, o),
     h('h3', 'Item details'), h('dl', h('dt', 'Item ID'), h('dd', i.code), h('dt', 'Discipline'), h('dd', i.d.name), h('dt', 'Name source'), h('dd', i.src), h('dt', 'CAD type'), h('dd', kind(i.it)), h('dt', 'CAD layer'), h('dd', i.it.l), h('dt', 'Easting'), h('dd', i.e.toFixed(3)), h('dt', 'Northing'), h('dd', i.n.toFixed(3)), h('dt', 'Grid'), h('dd', CRS[i.crs]), h('dt', 'File revision'), h('dd', i.d.file.rev || '–'), Object.entries(i.it.at || {}).map(([k, v]) => [h('dt', k), h('dd', v)])),
-    h('p.mute', i.it.b ? 'Coordinates are the block insertion point.' : 'Coordinates are the mid-point of a line or the centre of a closed shape.'), h('button', { onclick: () => rename() }, i.name ? 'Change name' : 'Enter a name'));
+    h('p.mute', i.it.b ? 'Coordinates are the block insertion point.' : 'Coordinates are the mid-point of a line or the centre of a closed shape.'), earth(at), h('button', { onclick: () => rename() }, i.name ? 'Change name' : 'Enter a name'));
   const s0 = $('#sheet'), hd = s0.querySelector('header'); s0.className = 'sign'; hd.replaceChildren(h('div.plate' + (i.name ? '' : '.none'), h('div', hd.querySelector('h2'), h('p', `${i.code}, ${i.d.name}`)), hd.querySelector('button')));
 }
 function relatedList(r, o) {
@@ -160,7 +176,7 @@ async function recordSheet(id) {
   sheet(`${r.no} ${r.type}`, h('p', badge(status(r)), r.ref && ` ${r.ref}`), h('p', { style: 'white-space:pre-wrap' }, r.desc || 'No description'),
     h('dl', h('dt', 'Discipline'), h('dd', disc(r.did)?.name || 'Not set'), h('dt', 'Responsible'), h('dd', r.party || 'Not set'), h('dt', 'Due date'), h('dd', r.due ? fd(r.due) : 'Not set'), h('dt', 'Created'), h('dd', fdt(r.created)), r.closed && [h('dt', 'Closed'), h('dd', fdt(r.closed))], r.remarks && [h('dt', 'Closing remarks'), h('dd', r.remarks)]),
     h('div.row', h('button.primary', { onclick: () => recordForm(r) }, 'Edit'), h('button', { onclick: guard(() => setClosed(r)) }, r.status === 'Closed' ? 'Reopen' : 'Close out…'), S.tab !== 'map' && !wide() && h('button', { onclick: () => { S.tab = 'map'; render(); map.invalidateSize(); map.setView(r.ll, 20); recordSheet(id); } }, 'Show on map')),
-    h('h3', 'Photos'), r.photos.length ? h('div.photos', r.photos.map((p, k) => blobs[k] ? photoFig(p, blobs[k].blob, r.ll) : h('p', 'Photo missing'))) : h('p.mute', 'No photos.'), h('h3', 'Linked items'), itemLinks(r), h('h3', 'Pin position'), coordsDl(r.ll),
+    h('h3', 'Photos'), r.photos.length ? h('div.photos', r.photos.map((p, k) => blobs[k] ? photoFig(p, blobs[k].blob, r.ll) : h('p', 'Photo missing'))) : h('p.mute', 'No photos.'), h('h3', 'Linked items'), itemLinks(r), h('h3', 'Pin position'), coordsDl(r.ll), earth(r.ll),
     h('button.danger', { onclick: guard(async () => { if (!await confirmBox(`Delete ${r.no}?`, 'The record and its photos will be permanently deleted from this device.', 'Delete', 'danger')) return; await db.write([['records', 'del', r.id], ...r.photos.map(p => ['photos', 'del', p.id])]); S.recs = S.recs.filter(x => x !== r); $('#sheet').hidden = true; render(); toast(`${r.no} deleted`); }) }, 'Delete record'));
 }
 async function setClosed(r) {
