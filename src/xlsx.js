@@ -6,7 +6,7 @@ export async function buildXlsx({ project, crsName, records, documents, items })
     const s = wb.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToHeight: 0, paperSize: 9 } });
     s.columns = cols.map(([header, key, width, numFmt]) => ({ header, key, width, style: { numFmt: numFmt || 'General', alignment: { vertical: 'top', wrapText: width >= 24 } } }));
     rows.forEach(r => s.addRow(r)); const r = s.getRow(1); r.height = 30;
-    r.eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF17414A' } }; c.alignment = { vertical: 'middle', wrapText: true }; });
+    r.eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B4EA2' } }; c.alignment = { vertical: 'middle', wrapText: true }; });
     s.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(1, rows.length + 1), column: cols.length } }; return s;
   };
   const D = 'dd-mmm-yyyy', T = 'dd-mmm-yyyy hh:mm', M = '0.000', G = '0.0000000';

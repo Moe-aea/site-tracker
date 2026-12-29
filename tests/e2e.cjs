@@ -31,7 +31,7 @@ flow('items', async ({ p, ctx, btn, shot, find, choose, step, nameItem, addPhoto
   await btn('Use this as the name…').click(); await btn('Save').click(); await p.waitForTimeout(200); assert.equal(await p.locator('#sheet h2').innerText(), 'SW-MH-03'); step('name entered by user');
   // photo from selected item
   await addPhotoRecord();
-  s = await p.locator('#sheet').innerText(); assert.ok(/SW-MH-03 · SW-00003 · Storm water · E 215090.000, N 395012.000/.test(s)); step('photo auto-fills item, discipline, coordinates and GPS');
+  s = await p.locator('#sheet').innerText(); assert.ok(/SW-MH-03, SW-00003, Storm water, E 215090.000, N 395012.000/.test(s)); step('photo auto-fills item, discipline, coordinates and GPS');
   await btn('Adjust pin on map').click(); await p.waitForTimeout(400); await shot('5-adjust'); const box = await p.locator('#map').boundingBox(); await p.touchscreen.tap(box.x + box.width / 2 + 60, box.y + box.height / 2 - 60); await btn('Use this position').click();
   assert.equal(await p.getByLabel('Description').inputValue(), 'E2E test record'); await p.locator('#sheet').evaluate(e => e.scrollTo(0, 0)); await shot('6-form'); await btn('Save record').click(); await p.waitForSelector('#sheet h2:text("R-0005")'); assert.ok((await p.locator('#sheet').innerText()).includes('Overdue')); step('pin adjusted, record saved, overdue computed');
   await p.locator('#sheet img').click(); s = await p.locator('dialog').innerText(); for (const x of ['device clock', '25.3084000, 51.3667000 ± 6 m', 'GPS to pin', 'E 215090.000']) assert.ok(s.includes(x), x); await btn('Close').last().click();

@@ -1,3 +1,4 @@
+import { icon } from './signs.js';
 export function h(tag, props, ...kids) {
   const [t, ...c] = tag.split('.'), e = document.createElement(t || 'div'); if (c.length) e.className = c.join(' ');
   if (props && (typeof props !== 'object' || props instanceof Node || Array.isArray(props))) { kids.unshift(props); props = null; }
@@ -10,7 +11,7 @@ let tt; export function toast(m, bad) { const t = $('#toast'); t.textContent = m
 export const guard = f => async (...a) => { try { return await f(...a); } catch (e) { console.warn(e); toast(e?.name === 'QuotaExceededError' ? 'This device is out of storage. Nothing was saved. Free some space and try again.' : e.message || String(e), true); } };
 export function dialog(title, body, buttons = []) {
   const d = h('dialog', { 'aria-label': title }); const close = () => { d.close(); d.remove(); };
-  d.append(h('header', h('h2', title), h('button.icon', { onclick: close, 'aria-label': 'Close' }, '✕')), h('div.body', body), ...(buttons.length ? [h('footer', buttons.map(([t, f, c]) => h('button' + (c ? '.' + c : ''), { onclick: guard(async () => { if (await f?.() !== false) close(); }) }, t)))] : []));
+  d.append(h('header', h('h2', title), h('button.icon', { onclick: close, 'aria-label': 'Close' }, icon('close'))), h('div.body', body), ...(buttons.length ? [h('footer', buttons.map(([t, f, c]) => h('button' + (c ? '.' + c : ''), { onclick: guard(async () => { if (await f?.() !== false) close(); }) }, t)))] : []));
   d.addEventListener('cancel', e => { e.preventDefault(); close(); }); document.body.append(d); d.showModal(); return { d, close };
 }
 export const confirmBox = (title, msg, yes, cls = 'primary') => new Promise(ok => { const x = dialog(title, h('p', msg), [['Cancel', () => ok(false)], [yes, () => ok(true), cls]]); x.d.addEventListener('close', () => ok(false)); });
