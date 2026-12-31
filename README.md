@@ -19,6 +19,9 @@ Personal site observation, NCR and document tracking on CAD layouts. Single user
 - Layer meanings are suggested on import and confirmed by the user.
 - Item IDs carry over to a revised file by unique name, then by same place and shape, then by same CAD handle nearby. Anything else is reported, never guessed.
 
+## Log import
+Excel (.xlsx) or CSV. The user confirms the columns, the meaning of each status and unclear date formats. A row is linked by itself only when its full number is on exactly one item; anything else is offered as a choice. Unused columns are kept with the entry.
+
 ## Coordinate systems
 QND95 / Qatar National Grid (EPSG:2932), Qatar 1974 / Qatar National Grid (EPSG:28600) and UTM 39N (EPSG:32639), with EPSG-published datum shifts. Must be chosen for each file at import.
 

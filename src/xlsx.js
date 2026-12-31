@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs/dist/exceljs.min.js';
-const day = s => s ? new Date(s + 'T00:00:00Z') : null, local = s => { if (!s) return null; const d = new Date(s); return new Date(d - d.getTimezoneOffset() * 60000); };
+const day = s => s ? new Date(s + 'T00:00:00Z') : null, local = s => { if (!s) return null; if (s.length === 10) return day(s); const d = new Date(s); return new Date(d - d.getTimezoneOffset() * 60000); };
 export async function buildXlsx({ project, crsName, records, documents, items }) {
   const wb = new ExcelJS.Workbook(); wb.created = new Date();
   const sheet = (name, cols, rows) => {

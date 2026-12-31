@@ -7,7 +7,7 @@ export function h(tag, props, ...kids) {
   if (props && t === 'select' && props.value != null) e.value = props.value; return e;
 }
 export const $ = s => document.querySelector(s);
-let tt; export function toast(m, bad) { const t = $('#toast'); t.textContent = m; t.className = 'on' + (bad ? ' bad' : ''); clearTimeout(tt); tt = setTimeout(() => (t.className = ''), bad ? 7000 : 3500); }
+let tt; export function toast(m, bad) { const t = $('#toast'); t.textContent = m; try { t.popover = 'manual'; t.hidePopover(); t.showPopover(); } catch {} t.className = 'on' + (bad ? ' bad' : ''); clearTimeout(tt); tt = setTimeout(() => (t.className = ''), bad ? 7000 : 3500); }
 export const guard = f => async (...a) => { try { return await f(...a); } catch (e) { console.warn(e); toast(e?.name === 'QuotaExceededError' ? 'This device is out of storage. Nothing was saved. Free some space and try again.' : e.message || String(e), true); } };
 export function dialog(title, body, buttons = []) {
   const d = h('dialog', { 'aria-label': title }); const close = () => { d.close(); d.remove(); };

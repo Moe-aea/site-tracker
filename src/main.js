@@ -2,7 +2,7 @@ import 'leaflet/dist/leaflet.css'; import './style.css'; import L from 'leaflet'
 import * as db from './db.js'; import * as cad from './cad.js'; import { h, $, toast, guard, dialog, confirmBox, pickFile, field, opts, saveFile } from './ui.js';
 import { CRS, UNITS, INSUNITS, toLL, fromLL, unmerc, inQatar, dist, extent } from './geo.js';
 import { matchItems, applyMatch } from './match.js'; import { gps, readPhoto } from './photo.js'; import { makeBackup, readBackup } from './backup.js';
-import { decodeDxf, parseDxf } from './dxf.js'; import { sign, icon, pinSvg, scene } from './signs.js'; import { KINDS, NOTE, guessLayer, kindOf, connect } from './identify.js'; import DxfWorker from './dxf.worker.js?worker&inline';
+import { decodeDxf, parseDxf } from './dxf.js'; import { sign, icon, pinSvg, scene } from './signs.js'; import { KINDS, NOTE, guessLayer, kindOf, connect } from './identify.js'; import { importLog, importList } from './import.js'; import DxfWorker from './dxf.worker.js?worker&inline';
 import sSW from '../samples/SAMPLE-Storm-Water-RevA.dxf?raw'; import sPW from '../samples/SAMPLE-Potable-Water-RevA.dxf?raw'; import sRD from '../samples/SAMPLE-Roads-RevA.dxf?raw';
 
 const DOC_TYPES = ['MIR', 'Shop drawing', 'INR', 'Register', 'Other'], REC_TYPES = ['Observation', 'NCR'];
@@ -16,7 +16,7 @@ const discs = () => S.discs.filter(d => d.pid === S.pid), recs = () => S.recs.fi
 const disc = id => S.discs.find(d => d.id === id);
 const status = r => r.status === 'Closed' ? 'Closed' : r.due && r.due < today() ? 'Overdue' : 'Open';
 const fd = s => s ? new Date(s.length === 10 ? s + 'T00:00' : s).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
-const fdt = s => s ? new Date(s).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+const fdt = s => s?.length === 10 ? fd(s) : s ? new Date(s).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 const badge = s => h('span.st', sign(s), s);
 const wide = () => matchMedia('(min-width:1180px)').matches;
 const due = r => { if (r.status === 'Closed') return h('span', r.closed ? 'Closed ' + fd(r.closed) : 'Closed'); if (!r.due) return h('span', 'No due date'); const n = Math.round((Date.parse(r.due) - Date.parse(today())) / 864e5), d = Math.abs(n) === 1 ? '1 day' : Math.abs(n) + ' days'; return h('span.due' + (n < 0 ? '.late' : ''), n < 0 ? `${d} overdue` : n === 0 ? 'Due today' : `Due in ${d}`); };
@@ -96,12 +96,12 @@ function setBase() {
   if (b === 'custom' && c?.url) base = L.tileLayer(c.url, { maxNativeZoom: 19, maxZoom: 24, attribution: c.attr ? h('i', c.attr).innerHTML : '' });
   base?.setZIndex(1).addTo(map);
 }
-const grid = ll => project()?.crs ? { ...fromLL(project().crs, ll), crs: project().crs } : null;
-function coordsDl(ll, extra = []) { const g = grid(ll); return h('dl', extra, g && [h('dt', 'Easting'), h('dd', g.e.toFixed(3)), h('dt', 'Northing'), h('dd', g.n.toFixed(3)), h('dt', 'Grid'), h('dd', CRS[g.crs])], h('dt', 'Lat, long'), h('dd', `${ll.lat.toFixed(7)}, ${ll.lng.toFixed(7)}`)); }
+const grid = ll => ll && project()?.crs ? { ...fromLL(project().crs, ll), crs: project().crs } : null;
+function coordsDl(ll, extra = []) { if (!ll) return h('p.mute', 'No position yet, so this record has no pin on the map.'); const g = grid(ll); return h('dl', extra, g && [h('dt', 'Easting'), h('dd', g.e.toFixed(3)), h('dt', 'Northing'), h('dd', g.n.toFixed(3)), h('dt', 'Grid'), h('dd', CRS[g.crs])], h('dt', 'Lat, long'), h('dd', `${ll.lat.toFixed(7)}, ${ll.lng.toFixed(7)}`)); }
 function drawPins() {
   pins.clearLayers(); if (!S.pid) return;
   for (const r of recs()) {
-    const st = status(r); if (!S.pinSt[st] || (r.did && disc(r.did)?.showPins === false)) continue;
+    const st = status(r); if (!r.ll || !S.pinSt[st] || (r.did && disc(r.did)?.showPins === false)) continue;
     L.marker(r.ll, { icon: L.divIcon({ className: '', html: `<div class="pin ${st}">${pinSvg(st)}</div>`, iconSize: [0, 0] }), title: `${r.no} ${st}`, alt: `${r.no} ${st}` }).on('click', guard(async () => { if ($('#pinbar').hidden && await closeSheet()) recordSheet(r.id); })).addTo(pins);
   }
 }
@@ -169,19 +169,21 @@ function itemsEditor(x, onChange) { // editable list of linked items on a form
 }
 const itemLinks = x => x.items.length ? h('ul.list', x.items.map(s => { const i = info(s.did, s.no); return i ? itemRow(i, () => selectItem(s.did, s.no, true)) : h('li', `${s.code} ${s.name} (discipline deleted)`); })) : h('p.mute', 'No item linked.');
 
+const fromLog = x => x.log && [h('h3', 'From your log'), h('dl', h('dt', 'File'), h('dd', `${x.log.file}, row ${x.log.row}`), Object.entries(x.log.x || {}).map(([k, v]) => [h('dt', k), h('dd', v)]))];
+const app = { S, discs, recs, docs, project, info, snap, label, real, pickItem, meta, confirmBox, DOC_TYPES, done(k, msg) { S.tab = k === 'record' ? 'records' : k === 'document' ? 'docs' : S.tab; $('#sheet').hidden = true; render(); toast(msg); } };
 // ---------- records ----------
-const recRow = r => h('li', h('button.item', { onclick: guard(async () => { if (await closeSheet()) recordSheet(r.id); }) }, sign(status(r)), h('span.t', h('b', r.desc || 'No description'), h('small', `${r.no} ${r.type}${r.ref ? ', ' + r.ref : ''}, ${disc(r.did)?.name || 'no discipline'}`), h('small', r.party || 'No responsible party', r.photos.length ? `, ${r.photos.length} photo${r.photos.length > 1 ? 's' : ''}` : ''), h('small', h('span', { hidden: true }, status(r)), due(r)))));
+const recRow = r => h('li', h('button.item', { onclick: guard(async () => { if (await closeSheet()) recordSheet(r.id); }) }, sign(status(r)), h('span.t', h('b', r.desc || 'No description'), h('small', `${r.no} ${r.type}${r.ref ? ', ' + r.ref : ''}, ${disc(r.did)?.name || 'no discipline'}`), h('small', r.party || 'No responsible party', r.ll ? '' : ', no pin yet', r.photos.length ? `, ${r.photos.length} photo${r.photos.length > 1 ? 's' : ''}` : ''), h('small', h('span', { hidden: true }, status(r)), due(r)))));
 function photoFig(p, blob, pinLL, extra) {
   const url = URL.createObjectURL(blob), g = p.gps || {};
-  const more = () => dialog('Photo', [h('img.big', { src: url, alt: '' }), h('dl', h('dt', 'Date and time'), h('dd', `${fdt(p.at)} (${p.atSrc})`), p.item && [h('dt', 'Item'), h('dd', `${p.item.name || 'Unnamed item'} (${p.item.code})`), h('dt', 'Discipline'), h('dd', p.item.disc), h('dt', 'Item coordinates'), h('dd', `E ${p.item.e.toFixed(3)}, N ${p.item.n.toFixed(3)}`)], h('dt', 'Device GPS'), h('dd', g.lat != null ? `${g.lat.toFixed(7)}, ${g.lng.toFixed(7)}${g.acc != null ? ` ± ${g.acc} m` : ''}` : g.note || 'Not recorded'), g.lat != null && [h('dt', 'GPS to pin'), h('dd', `${dist(g, pinLL).toFixed(0)} m`)])]);
+  const more = () => dialog('Photo', [h('img.big', { src: url, alt: '' }), h('dl', h('dt', 'Date and time'), h('dd', `${fdt(p.at)} (${p.atSrc})`), p.item && [h('dt', 'Item'), h('dd', `${p.item.name || 'Unnamed item'} (${p.item.code})`), h('dt', 'Discipline'), h('dd', p.item.disc), h('dt', 'Item coordinates'), h('dd', `E ${p.item.e.toFixed(3)}, N ${p.item.n.toFixed(3)}`)], h('dt', 'Device GPS'), h('dd', g.lat != null ? `${g.lat.toFixed(7)}, ${g.lng.toFixed(7)}${g.acc != null ? ` ± ${g.acc} m` : ''}` : g.note || 'Not recorded'), g.lat != null && pinLL && [h('dt', 'GPS to pin'), h('dd', `${dist(g, pinLL).toFixed(0)} m`)])]);
   return h('figure', h('img', { src: url, alt: `Photo ${fdt(p.at)}`, onclick: more }), h('figcaption', fdt(p.at), h('br'), g.lat != null ? (g.acc != null ? `GPS ± ${g.acc} m` : 'GPS from photo') : 'No GPS'), extra);
 }
 async function recordSheet(id) {
-  const r = S.recs.find(x => x.id === id); if (!r) return; if (S.tab !== 'map' && wide()) map.setView(r.ll, Math.max(19, map.getZoom()), { animate: false }).panBy([180, 0], { animate: false }); const blobs = await Promise.all(r.photos.map(p => db.get('photos', p.id)));
+  const r = S.recs.find(x => x.id === id); if (!r) return; if (r.ll && S.tab !== 'map' && wide()) map.setView(r.ll, Math.max(19, map.getZoom()), { animate: false }).panBy([180, 0], { animate: false }); const blobs = await Promise.all(r.photos.map(p => db.get('photos', p.id)));
   sheet(`${r.no} ${r.type}`, h('p', badge(status(r)), r.ref && ` ${r.ref}`), h('p', { style: 'white-space:pre-wrap' }, r.desc || 'No description'),
-    h('dl', h('dt', 'Discipline'), h('dd', disc(r.did)?.name || 'Not set'), h('dt', 'Responsible'), h('dd', r.party || 'Not set'), h('dt', 'Due date'), h('dd', r.due ? fd(r.due) : 'Not set'), h('dt', 'Created'), h('dd', fdt(r.created)), r.closed && [h('dt', 'Closed'), h('dd', fdt(r.closed))], r.remarks && [h('dt', 'Closing remarks'), h('dd', r.remarks)]),
-    h('div.row', h('button.primary', { onclick: () => recordForm(r) }, 'Edit'), h('button', { onclick: guard(() => setClosed(r)) }, r.status === 'Closed' ? 'Reopen' : 'Close out…'), S.tab !== 'map' && !wide() && h('button', { onclick: () => { S.tab = 'map'; render(); map.invalidateSize(); map.setView(r.ll, 20); recordSheet(id); } }, 'Show on map')),
-    h('h3', 'Photos'), r.photos.length ? h('div.photos', r.photos.map((p, k) => blobs[k] ? photoFig(p, blobs[k].blob, r.ll) : h('p', 'Photo missing'))) : h('p.mute', 'No photos.'), h('h3', 'Linked items'), itemLinks(r), h('h3', 'Pin position'), coordsDl(r.ll), earth(r.ll),
+    h('dl', h('dt', 'Discipline'), h('dd', disc(r.did)?.name || 'Not set'), h('dt', 'Responsible'), h('dd', r.party || 'Not set'), h('dt', 'Due date'), h('dd', r.due ? fd(r.due) : 'Not set'), h('dt', r.log ? 'Date raised' : 'Created'), h('dd', fdt(r.created) || 'Not in the log'), r.closed && [h('dt', 'Closed'), h('dd', fdt(r.closed))], r.remarks && [h('dt', 'Closing remarks'), h('dd', r.remarks)]),
+    h('div.row', h('button.primary', { onclick: () => recordForm(r) }, 'Edit'), h('button', { onclick: guard(() => setClosed(r)) }, r.status === 'Closed' ? 'Reopen' : 'Close out…'), r.ll && S.tab !== 'map' && !wide() && h('button', { onclick: () => { S.tab = 'map'; render(); map.invalidateSize(); map.setView(r.ll, 20); recordSheet(id); } }, 'Show on map')),
+    h('h3', 'Photos'), r.photos.length ? h('div.photos', r.photos.map((p, k) => blobs[k] ? photoFig(p, blobs[k].blob, r.ll) : h('p', 'Photo missing'))) : h('p.mute', 'No photos.'), h('h3', 'Linked items'), itemLinks(r), h('h3', 'Pin position'), coordsDl(r.ll), r.ll && earth(r.ll), fromLog(r),
     h('button.danger', { onclick: guard(async () => { if (!await confirmBox(`Delete ${r.no}?`, 'The record and its photos will be permanently deleted from this device.', 'Delete', 'danger')) return; await db.write([['records', 'del', r.id], ...r.photos.map(p => ['photos', 'del', p.id])]); S.recs = S.recs.filter(x => x !== r); $('#sheet').hidden = true; render(); toast(`${r.no} deleted`); }) }, 'Delete record'));
 }
 async function setClosed(r) {
@@ -218,10 +220,10 @@ function recordForm(r, init = {}) {
   sheet(isNew ? 'New record' : `Edit ${x.no}`, i0 && h('div.flag.ok', h('b', 'Filled in from the selected item: '), `${label(i0)}, ${i0.code}, ${i0.d.name}, E ${i0.e.toFixed(3)}, N ${i0.n.toFixed(3)}`),
     h('h3', 'Photos'), ph, h('div.acts', h('button.go', { onclick: () => add(true) }, icon('camera'), 'Take photo'), h('button', { onclick: () => add(false) }, 'Choose existing')),
     h('div.two', field('Type', inp('type', h('select', opts(REC_TYPES)))), field('Reference no.', inp('ref', h('input')))),
-    field('Description', inp('desc', h('textarea'))), field('Discipline', inp('did', h('select', opts(discs().map(d => [d.id, d.name]), 'Not set')))),
+    field('Description', inp('desc', h('textarea'))), field('Discipline', inp('did', h('select', { 'data-did': true }, opts(discs().map(d => [d.id, d.name]), 'Not set')))),
     field('Responsible party', inp('party', h('input', { list: 'parties' }))), h('datalist', { id: 'parties' }, parties.map(p => h('option', { value: p }))),
     field('Due date', inp('due', h('input', { type: 'date' })), 'You decide this. Without a date, a record never shows as overdue.'),
-    h('h3', 'Linked items'), itemsEditor(x, touch), h('h3', 'Pin position'), pos, h('button', { onclick: () => movePin(x.ll, ll => { x.ll = ll; touch(); drawPos(); drawPh(); }) }, 'Adjust pin on map'), h('div.save', save));
+    h('h3', 'Linked items'), itemsEditor(x, () => { touch(); const s = x.items[0]; if (!x.ll && s) { const { lat, lng } = toLL(s.crs, s.e, s.n); x.ll = { lat, lng }; if (!x.did) { x.did = s.did; $('#sheet select[data-did]').value = s.did; } drawPos(); } }), h('h3', 'Pin position'), pos, h('button', { onclick: () => movePin(x.ll || map.getCenter(), ll => { x.ll = ll; touch(); drawPos(); drawPh(); }) }, x.ll ? 'Adjust pin on map' : 'Place pin on map'), h('div.save', save));
   formOpen = st; drawPos(); drawPh(); if (init.photo) add(true);
 }
 function movePin(ll, done) {
@@ -233,9 +235,9 @@ function movePin(ll, done) {
 function filtered() { const f = S.list, q = f.q.toLowerCase(); return recs().filter(r => (f.st === 'All' || status(r) === f.st) && (!f.did || r.did === f.did) && (!f.type || r.type === f.type) && (!q || [r.no, r.ref, r.desc, r.party, ...r.items.flatMap(i => [i.name, i.code, info(i.did, i.no)?.name])].join(' ').toLowerCase().includes(q))).sort((a, b) => ({ Overdue: 0, Open: 1, Closed: 2 }[status(a)] - { Overdue: 0, Open: 1, Closed: 2 }[status(b)]) || (a.due || '9').localeCompare(b.due || '9') || a.no.localeCompare(b.no)); }
 function recordsView() {
   const f = S.list, n = s => recs().filter(r => status(r) === s).length, out = h('ul.list'), cnt = h('p.mute');
-  const run = () => { const a = filtered(); cnt.textContent = `${a.length} of ${recs().length} records`; out.replaceChildren(...a.map(recRow)); if (!recs().length) out.replaceChildren(h('li', h('p', 'No records yet. On the map, tap an item or a location to add one.'))); };
+  const run = () => { const a = filtered(); cnt.textContent = `${a.length} of ${recs().length} records`; out.replaceChildren(...a.map(recRow)); if (!recs().length) out.replaceChildren(h('li', h('p', 'No records yet. On the map, tap an item or a location to add one. Or import a log from Excel.'))); };
   const chips = h('div.signs'), dc = () => chips.replaceChildren(...['All', 'Overdue', 'Open', 'Closed'].map(s => h('button' + (f.st === s ? '.on' : ''), { 'aria-label': `${s} ${s === 'All' ? recs().length : n(s)}`, 'aria-pressed': String(f.st === s), onclick: () => { f.st = s; dc(); run(); } }, h('span.n', s !== 'All' && sign(s), h('span', s === 'All' ? recs().length : n(s))), s))); dc(); run();
-  return [h('div.row', h('h1.grow', 'Records'), h('button', { onclick: guard(() => exportXlsx(filtered())) }, 'Export to Excel')), chips,
+  return [h('div.row', h('h1.grow', 'Records'), h('button', { onclick: guard(() => importLog(app)) }, 'Import log'), h('button', { onclick: guard(() => exportXlsx(filtered())) }, 'Export to Excel')), chips,
     h('div.two', h('select', { value: f.did, 'aria-label': 'Discipline', onchange: e => { f.did = e.target.value; run(); } }, opts(discs().map(d => [d.id, d.name]), 'All disciplines')), h('select', { value: f.type, 'aria-label': 'Type', onchange: e => { f.type = e.target.value; run(); } }, opts(REC_TYPES, 'All types'))),
     h('p', h('input', { type: 'search', value: f.q, placeholder: 'Search description, number, party or item', 'aria-label': 'Search records', oninput: e => { f.q = e.target.value; run(); } })), cnt, out];
 }
@@ -243,7 +245,7 @@ async function exportXlsx(list) {
   toast('Preparing Excel file…'); const { buildXlsx } = await import('./xlsx.js'); const nm = x => x.items.map(s => info(s.did, s.no)?.name || s.name || 'Unnamed').join(', '), ids = x => x.items.map(s => s.code).join(', ');
   const links = new Map(); for (const x of [...list, ...docs()]) for (const s of x.items) { const k = s.did + '/' + s.no; links.has(k) ? links.get(k).l.push(x) : links.set(k, { s, l: [x] }); }
   const blob = await buildXlsx({ project: project(), crsName: CRS[project().crs],
-    records: list.map(r => { const g = grid(r.ll); return { ...r, st: status(r), disc: disc(r.did)?.name || '', ids: ids(r), names: nm(r), e: g?.e, n: g?.n, lat: r.ll.lat, lng: r.ll.lng, ph: r.photos.length, photoRows: r.photos.map(p => ({ rec: r.no, name: p.name, at: p.at, src: p.atSrc, id: p.item?.code, iname: p.item?.name, ie: p.item?.e, in: p.item?.n, glat: p.gps?.lat, glng: p.gps?.lng, acc: p.gps?.acc, note: p.gps?.note })) }; }),
+    records: list.map(r => { const g = grid(r.ll); return { ...r, st: status(r), disc: disc(r.did)?.name || '', ids: ids(r), names: nm(r), e: g?.e, n: g?.n, lat: r.ll?.lat, lng: r.ll?.lng, ph: r.photos.length, photoRows: r.photos.map(p => ({ rec: r.no, name: p.name, at: p.at, src: p.atSrc, id: p.item?.code, iname: p.item?.name, ie: p.item?.e, in: p.item?.n, glat: p.gps?.lat, glng: p.gps?.lng, acc: p.gps?.acc, note: p.gps?.note })) }; }),
     documents: docs().map(d => ({ ...d, ids: ids(d), names: nm(d) })),
     items: [...links.values()].flatMap(({ s, l }) => { const i = info(s.did, s.no); return l.map(x => ({ id: s.code, name: i?.name || s.name || 'Unnamed', src: i?.src, disc: i?.d.name, layer: i?.it.l, e: i?.e ?? s.e, n: i?.n ?? s.n, grid: CRS[i?.crs || s.crs], kind: x.type, num: x.no ? [x.no, x.ref].filter(Boolean).join(' / ') : x.ref + (x.rev ? ' Rev ' + x.rev : ''), st: x.no ? status(x) : x.status, cur: !i ? 'Discipline deleted' : i.it.gone ? `Not found in Rev ${i.it.gone}` : 'Yes' })); }) });
   saveFile(blob, `${project().name.replace(/[^\w-]+/g, '_')}_records_${today()}.xlsx`);
@@ -253,7 +255,7 @@ async function exportXlsx(list) {
 const docRow = d => h('li', h('button.item', { onclick: guard(async () => { if (await closeSheet()) docSheet(d.id); }) }, h('span.t', h('b', `${d.type} ${d.ref}${d.rev ? ' Rev ' + d.rev : ''}`), d.title && h('span', d.title), h('small', `${d.items.length ? d.items.length + ' linked item' + (d.items.length > 1 ? 's' : '') : 'Not linked to an item'}${d.date ? ', ' + fd(d.date) : ''}`), d.comments && h('small', 'Has consultant comments')), h('span', h('span.tag', d.status || 'No status'))));
 function docSheet(id) {
   const d = S.docs.find(x => x.id === id); if (!d) return;
-  sheet(`${d.type} ${d.ref}`, h('p', h('span.tag', d.status || 'Status not set')), h('dl', h('dt', 'Title'), h('dd', d.title || '–'), h('dt', 'Revision'), h('dd', d.rev || '–'), h('dt', 'Date'), h('dd', fd(d.date) || '–'), h('dt', 'File kept at'), h('dd', d.where || '–')), h('h3', 'Consultant comments'), h('p', { style: 'white-space:pre-wrap' }, d.comments || 'None entered.'), h('h3', 'Linked items'), itemLinks(d),
+  sheet(`${d.type} ${d.ref}`, h('p', h('span.tag', d.status || 'Status not set')), h('dl', h('dt', 'Title'), h('dd', d.title || '–'), h('dt', 'Revision'), h('dd', d.rev || '–'), h('dt', 'Date'), h('dd', fd(d.date) || '–'), h('dt', 'File kept at'), h('dd', d.where || '–')), h('h3', 'Consultant comments'), h('p', { style: 'white-space:pre-wrap' }, d.comments || 'None entered.'), h('h3', 'Linked items'), itemLinks(d), fromLog(d),
     h('div.row', h('button.primary', { onclick: () => docForm(d) }, 'Edit'), h('button.danger', { onclick: guard(async () => { if (!await confirmBox(`Delete ${d.type} ${d.ref}?`, 'This removes the entry and its links from this device.', 'Delete', 'danger')) return; await db.write([['documents', 'del', d.id]]); S.docs = S.docs.filter(x => x !== d); $('#sheet').hidden = true; render(); }) }, 'Delete')));
 }
 function docForm(d, item) {
@@ -265,7 +267,7 @@ function docForm(d, item) {
 }
 function docsView() {
   const out = h('ul.list'), run = () => { const q = S.docq.toLowerCase(), a = docs().filter(d => [d.type, d.ref, d.title, d.status, d.comments, ...d.items.map(i => i.code + i.name)].join(' ').toLowerCase().includes(q)).sort((a, b) => a.type.localeCompare(b.type) || a.ref.localeCompare(b.ref)); out.replaceChildren(...(a.length ? a.map(docRow) : [h('li', h('p', docs().length ? 'No documents match.' : 'No documents yet. Add an MIR, shop drawing, INR or register entry and link it to map items.'))])); }; run();
-  return [h('div.row', h('h1.grow', 'Documents'), h('button.primary', { onclick: () => docForm() }, 'Add document')), h('p', h('input', { type: 'search', value: S.docq, placeholder: 'Search documents', 'aria-label': 'Search documents', oninput: e => { S.docq = e.target.value; run(); } })), out];
+  return [h('div.row', h('h1.grow', 'Documents'), h('button', { onclick: guard(() => importLog(app)) }, 'Import log'), h('button.primary', { onclick: () => docForm() }, 'Add document')), h('p', h('input', { type: 'search', value: S.docq, placeholder: 'Search documents', 'aria-label': 'Search documents', oninput: e => { S.docq = e.target.value; run(); } })), out];
 }
 
 // ---------- project ----------
@@ -283,6 +285,7 @@ function projectView() {
         d.file ? h('div', h('p', `Rev ${d.file.rev || '–'}, imported ${fd(d.file.at)}. ${live.length} items.`), h('small', d.file.name, h('br'), `${CRS[d.file.crs]}, ${UNITS[d.file.unit].toLowerCase()}`), un > 0 && h('div.flag', `${un} item${un > 1 ? 's have' : ' has'} no name in the CAD file.`), sk.length > 0 && h('div.flag', 'Not shown from this file: ' + sk.map(([k, v]) => `${v} × ${k}`).join(', ')), d.history?.length > 0 && h('details', h('summary', 'Revision history'), h('ul', d.history.map(q => h('li', `Rev ${q.rev || '–'}, ${q.name}, ${fd(q.at)}`))))) : h('p.mute', 'No base file.')); }),
     h('h3', 'Backup'), h('p', S.meta.lastBackup ? `Last backup: ${fdt(S.meta.lastBackup)}.` : 'No backup made on this device yet.', ' Data exists only in this browser, so clearing browser data or losing the device loses it. Keep backups somewhere else.'),
     h('div.row', h('button.primary', { onclick: guard(async () => { toast('Preparing backup…'); saveFile(await makeBackup(), `site-tracker-backup_${today()}.zip`, () => meta('lastBackup', now()).then(render)); }) }, 'Back up everything'), h('button', { onclick: guard(restore) }, 'Restore a backup'), h('button', { onclick: guard(() => exportXlsx(recs())) }, 'Export to Excel')),
+    importList(app),
     h('h3', 'Photos'), h('label.check', h('input', { type: 'checkbox', checked: S.meta.fullPhotos, onchange: e => guard(meta)('fullPhotos', e.target.checked) }), 'Keep photos at full size'), h('small', 'Off: photos are reduced to 2048 pixels to save space.'),
     h('h3', 'Delete'), h('button.danger', { onclick: guard(async () => { if (!await confirmBox(`Delete “${p.name}”?`, `This permanently deletes ${recs().length} records, ${docs().length} documents and all base files of this project from this device.`, 'Delete project', 'danger')) return; await db.write([['projects', 'del', p.id], ...discs().flatMap(d => [['disciplines', 'del', d.id], ['geometry', 'del', d.id], ...[...S.names.keys()].filter(k => k.startsWith(d.id)).map(k => ['names', 'del', k])]), ...recs().flatMap(r => [['records', 'del', r.id], ...r.photos.map(q => ['photos', 'del', q.id])]), ...docs().map(d => ['documents', 'del', d.id])]); await load(); render(); }) }, 'Delete this project')];
 }
