@@ -49,6 +49,7 @@ textarea{min-height:92px;resize:vertical}input[type=color]{padding:5px}input[typ
 
 #sheet .plate.long h2{font-size:20px;line-height:1.2}dd .link{min-height:0;padding:0;font-weight:550}.lt{display:grid;grid-template-columns:minmax(0,1fr) 170px;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}.lt b{overflow-wrap:anywhere;display:block;font-weight:600;line-height:1.25}
 #view .disc .nm{flex:1 0 100%}
+.stale{display:grid;gap:8px;justify-items:start}#tools .stale{grid-column:1/-1;margin:0;box-shadow:0 1px 4px #0005;pointer-events:auto}
 #toast[popover]{top:auto;right:auto;margin:0;border:0}.imp{display:grid;gap:3px;padding:12px 0;border-bottom:1px solid var(--line)}.imp>span,.imp small{overflow-wrap:anywhere}.imp small{display:block}.imp .link{justify-self:start}dialog.tall details{margin-top:10px}dialog.tall summary{font-weight:700;min-height:44px;display:list-item;padding-top:10px}dialog.tall footer{position:sticky;bottom:-18px;background:var(--card);padding:10px 0 14px}
 #view .row>h1.grow{flex:1 0 auto;max-width:100%}
 #pinbar{position:absolute;left:10px;right:10px;bottom:16px;background:var(--card);border-radius:12px;padding:14px;z-index:4;max-width:560px;margin:auto;box-shadow:0 3px 18px #1d222755}

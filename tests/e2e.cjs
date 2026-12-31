@@ -71,6 +71,11 @@ flow('data', async ({ p, ctx, btn, shot, find, choose, step, nameItem, addPhotoR
   // offline reload
   await p.evaluate(() => navigator.serviceWorker.ready); await p.waitForTimeout(500); await ctx.setOffline(true); await p.reload(); await p.waitForSelector('.pin'); assert.equal(await p.locator('.pin').count(), 5); step('works offline after reload'); await ctx.setOffline(false);
 }),
+flow('stale', async ({ p, btn, shot, find, choose, step }) => {
+  await p.evaluate(() => new Promise((ok, no) => { const r = indexedDB.open('site-tracker'); r.onsuccess = () => { const t = r.result.transaction(['geometry', 'disciplines'], 'readwrite'), g = t.objectStore('geometry'), d = t.objectStore('disciplines'); d.getAll().onsuccess = e => { const x = e.target.result.find(q => q.code === 'SW'); delete x.kinds; d.put(x); g.get(x.id).onsuccess = v => { const y = v.target.result; delete y.notes; g.put(y); }; }; t.oncomplete = ok; t.onerror = no; }; }));
+  await p.reload(); await p.waitForSelector('#tools .stale'); assert.equal(await p.locator('#tools .stale').count(), 1); await shot('15-stale'); await choose(p.locator('#tools').getByRole('button', { name: 'Choose the DXF file' }), path.join(root, 'samples/SAMPLE-Storm-Water-RevA.dxf')); await p.waitForSelector('dialog:has-text("falls in Qatar")'); await btn('Import').click(); await p.waitForSelector('dialog', { state: 'detached' });
+  assert.equal(await p.locator('.stale').count(), 0); await find('SW-MH-05'); const s = await p.locator('#sheet').innerText(); assert.ok(s.includes('Manhole') && s.includes('SW-00005') && s.includes('R-0002')); step('a drawing stored by an old version is flagged, and re-reading it keeps IDs and records');
+}),
 flow('tap', async ({ p, btn, shot, find, step }) => {
   for (const n of ['SW-MH-01', 'SW-MH-06']) for (const out of [0, 1, 2]) {
     await find(n); const pink = p.locator('#map path[stroke="#e0148a"]').first(), size = async () => { const q = await pink.boundingBox(); return [q.x + q.width / 2, q.y + q.height / 2]; };
