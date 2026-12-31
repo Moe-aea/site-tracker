@@ -71,6 +71,13 @@ flow('data', async ({ p, ctx, btn, shot, find, choose, step, nameItem, addPhotoR
   // offline reload
   await p.evaluate(() => navigator.serviceWorker.ready); await p.waitForTimeout(500); await ctx.setOffline(true); await p.reload(); await p.waitForSelector('.pin'); assert.equal(await p.locator('.pin').count(), 5); step('works offline after reload'); await ctx.setOffline(false);
 }),
+flow('tap', async ({ p, btn, shot, find, step }) => {
+  for (const n of ['SW-MH-01', 'SW-MH-06']) for (const out of [0, 1, 2]) {
+    await find(n); const pink = p.locator('#map path[stroke="#e0148a"]').first(), size = async () => { const q = await pink.boundingBox(); return [q.x + q.width / 2, q.y + q.height / 2]; };
+    for (let i = 0; i < out; i++) { await p.evaluate(() => document.querySelector('.leaflet-control-zoom-out').click()); await p.waitForTimeout(400); } const [x, y] = await size(); await btn('Close').first().click(); await p.touchscreen.tap(x + 5, y + 4); await p.waitForTimeout(500);
+    assert.equal(await p.locator('#sheet h2').innerText(), n, `${n} zoomed out ${out}`);
+  } step('tapping a manhole where pipes meet opens the manhole');
+}),
 flow('logs', async ({ p, btn, shot, find, choose, step }) => {
   const X = require('exceljs'), wb = new X.Workbook(), w = wb.addWorksheet('NCR Log'); w.addRow(['SAMPLE NCR LOG']); w.addRow([]); w.addRow(['NCR No.', 'Description', 'Location', 'Date Issued', 'Due Date', 'Status', 'Issued To', 'Root cause']);
   [['T-NCR-1', 'Cover level wrong', 'SW-MH-05', '03/04/2025', '10/04/2025', 'Open', 'Sub A', 'Survey'], ['T-NCR-2', 'Benching cracked', 'MH-06', '04/04/2025', '', 'Closed Out', 'Sub A', ''], ['T-NCR-3', 'No location given', '', 'soon', '', 'Under review', 'Sub B', ''], ['', '', '', '', '', 'Open', '', '']].forEach(r => w.addRow(r)); await wb.xlsx.writeFile(`${out}/ncr.xlsx`);

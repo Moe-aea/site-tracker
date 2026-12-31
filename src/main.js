@@ -68,9 +68,8 @@ function initMap() {
   map.on('click', guard(async e => {
     if (!S.pid || !$('#pinbar').hidden) return; if (!await closeSheet()) return;
     const hits = cad.hit(discs(), e.latlng, map.getZoom()), ll = { lat: e.latlng.lat, lng: e.latlng.lng };
-    const named = hits.filter(x => info(x.did, x.no).name);
-    if (hits.length === 1 || named.length === 1) { const top = named[0] || hits[0]; return selectItem(top.did, top.no, false, ll, hits.filter(x => x !== top)); }
-    if (hits.length) return sheet('Which item?', h('p.mute', 'More than one item is at this point.'), h('ul.list', hits.map(x => info(x.did, x.no)).map(i => itemRow(i, () => selectItem(i.d.id, i.no, false, ll)))), h('p', h('button', { onclick: () => recordForm(null, { ll }) }, 'Add record here without an item')));
+    const top = cad.pick(hits, x => !!info(x.did, x.no).name); if (top) return selectItem(top.did, top.no, false, ll, hits.filter(x => x !== top));
+    if (hits.length) return sheet('Which item?', h('p.mute', 'These are about equally close to where you tapped, nearest first.'), map.getZoom() < 20 && h('button', { onclick: guard(async () => { await closeSheet(); map.setView(ll, Math.min(21, Math.max(20, map.getZoom() + 2))); }) }, 'Zoom in here'), h('ul.list', hits.map(x => info(x.did, x.no)).map(i => itemRow(i, () => selectItem(i.d.id, i.no, false, ll)))), h('p', h('button', { onclick: () => recordForm(null, { ll }) }, 'Add record here without an item')));
     sel = L.circleMarker(ll, { radius: 7, color: '#0b7285', weight: 3 }).addTo(map);
     sheet('Selected point', coordsDl(ll), earth(ll), h('p.mute', 'No CAD item at this point.'), h('button.primary', { onclick: () => recordForm(null, { ll }) }, 'Add record here'));
   }));

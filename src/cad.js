@@ -60,24 +60,32 @@ export const CadLayer = L.GridLayer.extend({
   }
 });
 const inside = (p, x, y) => { let r = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i+1] > y) !== (p[j+1] > y) && x < (p[j]-p[i]) * (y-p[i+1]) / (p[j+1]-p[i+1]) + p[i]) r = !r; return r; };
-export function hit(discs, ll, zoom, tol = 14) {
-  const [x, y] = merc(ll), r = tol / (256 * 2 ** zoom), edge = [], within = [];
+// Everything under a finger, best first. Distances are in screen pixels. A structure (small closed shape or symbol) is preferred
+// to the pipes that end at it; a pipe comes first only when it is clearly nearer. Large areas come last.
+export function hit(discs, ll, zoom, tol = 16) {
+  const [x, y] = merc(ll), px = 1 / (256 * 2 ** zoom), r = tol * px, near = [], big = [];
   for (const d of discs) {
     const s = sets.get(d.id); if (!s?.fi || !d.showCad) continue;
     for (const n of s.fi.search(x - r, y - r, x + r, y + r)) {
-      const it = s.items[n]; if (it.note || d.hide?.[it.l]) continue; let best = 1/0, inn = false;
+      const it = s.items[n]; if (it.note || d.hide?.[it.l]) continue; let best = 1/0, inn = false, shut = false;
       for (const { p, c } of it.paths) {
-        if (p.length === 2) best = Math.min(best, Math.hypot(p[0]-x, p[1]-y));
+        if (p.length === 2) { best = Math.min(best, Math.hypot(p[0]-x, p[1]-y)); shut = true; }
         for (let j = 2; j < p.length; j += 2) { const ax = p[j-2], ay = p[j-1], dx = p[j]-ax, dy = p[j+1]-ay, u = Math.max(0, Math.min(1, ((x-ax)*dx + (y-ay)*dy) / (dx*dx + dy*dy || 1))); best = Math.min(best, Math.hypot(ax+u*dx-x, ay+u*dy-y)); }
-        if (c && inside(p, x, y)) inn = true;
+        if (c) { shut = true; if (inside(p, x, y)) inn = true; }
       }
-      const e = { did: d.id, no: it.no, d: best };
-      if (inn) within.push({ ...e, area: (it.bb[2]-it.bb[0]) * (it.bb[3]-it.bb[1]) }); else if (best <= r) edge.push(e);
+      if (!inn && best > r) continue;
+      const w = it.bb[2]-it.bb[0], g = it.bb[3]-it.bb[1], st = shut && Math.max(w, g) * EARTH < 15, e = { did: d.id, no: it.no, st, d: (inn && st ? 0 : best) / px, mid: Math.hypot((it.bb[0]+it.bb[2])/2-x, (it.bb[1]+it.bb[3])/2-y) / px };
+      if (inn && !st && best > r) big.push({ ...e, area: w * g }); else near.push({ ...e, s: e.d + (st ? 0 : 9) });
     }
   }
-  // Inside a small closed symbol beats a line passing nearby; large enclosing areas come last.
-  const small = within.filter(w => w.area < (r * 6) ** 2 || w.d <= r).sort((a, b) => a.area - b.area), big = within.filter(w => !small.includes(w)).sort((a, b) => a.area - b.area);
-  const near = [...small, ...edge.sort((a, b) => a.d - b.d)]; return (near.length ? near : big).slice(0, 8);
+  return near.length ? near.sort((a, b) => a.s - b.s || a.mid - b.mid).slice(0, 12) : big.sort((a, b) => a.area - b.area).slice(0, 8);
+}
+// The one item clearly meant by the tap, or null when two are about equally close.
+export function pick(hits, named) {
+  const a = hits[0]; if (!a || hits.length === 1) return a || null; const n = named(a);
+  if (a.st && !n) { const b = hits.find(h => h.st && named(h)); if (b && b.s - a.s < 6) return pick([b, ...hits.filter(h => h !== b)], named); }
+  const rival = hits.slice(1).find(h => h.st === a.st && (!n || named(h) || !a.st)); if (!rival) return a;
+  return (a.st && a.d === 0 ? (rival.d > 0 || rival.mid - a.mid > 4) : rival.s - a.s >= 4) ? a : null;
 }
 // Drawing labels lettered along a line, beside its longest part (for example a size or length). Shown as text only.
 export function lineTexts(did, no) {
