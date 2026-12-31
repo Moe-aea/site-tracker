@@ -1,5 +1,5 @@
 import { test } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs';
-import { decodeDxf, parseDxf } from '../src/dxf.js'; import { matchItems, applyMatch } from '../src/match.js'; import { toLL, fromLL, dist } from '../src/geo.js';
+import { decodeDxf, parseDxf } from '../src/dxf.js'; import { guessLayer, kindOf, connect } from '../src/identify.js'; import { matchItems, applyMatch } from '../src/match.js'; import { toLL, fromLL, dist } from '../src/geo.js';
 const load = f => parseDxf(decodeDxf(fs.readFileSync(new URL(f, import.meta.url))));
 const near = (a, b, t = 1e-6) => assert.ok(Math.abs(a - b) < t, `${a} vs ${b}`);
 test('QND95 agrees with PROJ/EPSG:2932', () => { const l = toLL('EPSG:2932', 215000, 395000); assert.ok(dist(l, { lng: 51.364858571240056, lat: 25.308241947812597 }) < .01); const b = fromLL('EPSG:2932', l); near(b.e, 215000, 1e-3); near(b.n, 395000, 1e-3); });
@@ -23,6 +23,13 @@ test('entity geometry matches ezdxf', () => {
   const d = load('./entities.dxf'), ref = JSON.parse(fs.readFileSync(new URL('./entities.json', import.meta.url)));
   for (const r of ref) { const it = d.items.find(i => i.h === r.h); assert.ok(it, r.t); const p = it.g.flatMap(g => g.p), xs = p.filter((_, i) => !(i % 2)), ys = p.filter((_, i) => i % 2);
     [[Math.min(...xs), r.b[0]], [Math.min(...ys), r.b[1]], [Math.max(...xs), r.b[2]], [Math.max(...ys), r.b[3]]].forEach(([x, y]) => assert.ok(Math.abs(x - y) < .06, `${r.t} ${r.h}: ${x} vs ${y}`)); }
-  assert.equal(d.skipped.HATCH, 1); assert.ok(d.texts.some(t => t.s === 'غرفة تفتيش')); assert.ok(d.texts.some(t => t.s === 'Line one two'));
+  assert.ok(!d.skipped.HATCH); assert.ok(d.texts.some(t => t.s === 'غرفة تفتيش')); assert.ok(d.texts.some(t => t.s === 'Line one two'));
 });
+test('separate number labels name their symbols, and pipes know their ends', () => {
+  const d = load('./entities.dxf'); d.items.forEach((i, k) => { i.no = k + 1; }); const by = n => d.items.filter(i => i.n === n);
+  for (const n of ['MH/0', 'MH/40', 'G/20']) assert.equal(by(n).length, 1, n); assert.equal(by('MH/40')[0].t, 'HATCH'); assert.equal(by('G/20')[0].b, 'SINGLE GULLY'); near(by('G/20')[0].a[0], 20, .001); near(by('G/20')[0].a[1], 103, .001);
+  const L = {}; for (const i of d.items) (L[i.l] ||= []).push(i); const K = Object.fromEntries(Object.entries(L).map(([l, a]) => [l, guessLayer(l, a)])); assert.equal(K.X_SW_MH, 'Manhole'); assert.equal(K.X_SW_GL, 'Gully'); assert.equal(K.X_SW, 'Pipe'); assert.equal(K.X_SW_GC, 'Gully connection');
+  const c = connect(d.items, 1, K), p = d.items.find(i => i.l === 'X_SW'); assert.deepEqual(c.get(p.no).map(e => e.n), ['MH/0', 'MH/40']); assert.equal(kindOf(by('G/20')[0], K), 'Gully'); assert.equal(d.notes.length, 2);
+});
+test('a cut-off file is refused', () => { const b = fs.readFileSync(new URL('../samples/SAMPLE-Storm-Water-RevA.dxf', import.meta.url)); assert.throws(() => parseDxf(decodeDxf(b.subarray(0, b.lastIndexOf('INSERT')))), /incomplete/); });
 test('rejects DWG', () => assert.throws(() => decodeDxf(new TextEncoder().encode('AC1032xxxx')), /DWG/));

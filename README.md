@@ -13,8 +13,10 @@ Personal site observation, NCR and document tracking on CAD layouts. Single user
 
 ## DXF support
 - ASCII DXF, model space. Shown: lines, polylines, arcs, circles, ellipses, splines, solids, points, blocks with attributes, text.
-- Not shown, and counted on import: hatches, dimensions, leaders, unbound XREFs and other types.
-- An item's name comes from a block attribute such as NAME, ID, TAG or NO. All other items are flagged as unnamed.
+- Hatches are items too (often manholes). Leaders are drawn but not selectable. Multileaders, dimensions and unbound XREFs are not shown and are counted on import.
+- A name comes from a block attribute such as NAME, ID, TAG, NO or MH-NO. A separate number label inserted at the same coordinates names the symbol there.
+- Pipes without a name are described by the named structures within 1.2 m of their ends.
+- Layer meanings are suggested on import and confirmed by the user.
 - Item IDs carry over to a revised file by unique name, then by same place and shape, then by same CAD handle nearby. Anything else is reported, never guessed.
 
 ## Coordinate systems

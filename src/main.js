@@ -2,7 +2,7 @@ import 'leaflet/dist/leaflet.css'; import './style.css'; import L from 'leaflet'
 import * as db from './db.js'; import * as cad from './cad.js'; import { h, $, toast, guard, dialog, confirmBox, pickFile, field, opts, saveFile } from './ui.js';
 import { CRS, UNITS, INSUNITS, toLL, fromLL, unmerc, inQatar, dist, extent } from './geo.js';
 import { matchItems, applyMatch } from './match.js'; import { gps, readPhoto } from './photo.js'; import { makeBackup, readBackup } from './backup.js';
-import { decodeDxf, parseDxf } from './dxf.js'; import { sign, icon, pinSvg, scene } from './signs.js'; import DxfWorker from './dxf.worker.js?worker&inline';
+import { decodeDxf, parseDxf } from './dxf.js'; import { sign, icon, pinSvg, scene } from './signs.js'; import { KINDS, NOTE, guessLayer, kindOf, connect } from './identify.js'; import DxfWorker from './dxf.worker.js?worker&inline';
 import sSW from '../samples/SAMPLE-Storm-Water-RevA.dxf?raw'; import sPW from '../samples/SAMPLE-Potable-Water-RevA.dxf?raw'; import sRD from '../samples/SAMPLE-Roads-RevA.dxf?raw';
 
 const DOC_TYPES = ['MIR', 'Shop drawing', 'INR', 'Register', 'Other'], REC_TYPES = ['Observation', 'NCR'];
@@ -28,12 +28,15 @@ const code = (did, no) => `${disc(did)?.code || '?'}-${String(no).padStart(5, '0
 function info(did, no) {
   const d = disc(did), it = S.geo.get(did)?.idx.get(no); if (!d || !it) return null;
   const own = S.names.get(did + '/' + no), dup = it.n && !own ? S.geo.get(did).dup.get(it.n) > 1 : false;
-  return { d, it, no, code: code(did, no), name: own || it.n || '', src: own ? 'Entered by you' : it.n ? `CAD attribute ${it.nt}` : 'No name in CAD', cadUnnamed: !it.n, dup, crs: d.file.crs, e: it.a[0] * d.file.unit, n: it.a[1] * d.file.unit };
+  const kd = kindOf(it, d.kinds), ends = S.geo.get(did).conn.get(no), en = x => S.names.get(did + '/' + x.no) || x.n, desc = ends ? `${kd} ${ends[0] && ends[1] ? `${en(ends[0])} to ${en(ends[1])}` : 'at ' + en(ends[0] || ends[1])}` : '';
+  return { d, it, no, kd, ends, desc, code: code(did, no), name: own || it.n || '', src: own ? 'Entered by you' : it.n ? `CAD ${it.nl ? 'label' : 'attribute'} ${it.nt.replace(/:$/, '')}` : 'No name in CAD', cadUnnamed: !it.n, dup, crs: d.file.crs, e: it.a[0] * d.file.unit, n: it.a[1] * d.file.unit };
 }
-const snap = (did, no) => { const i = info(did, no); return { did, no, code: i.code, name: i.name, crs: i.crs, e: i.e, n: i.n }; };
-const label = i => i.name || 'Unnamed item', kind = it => it.b ? `Block ${it.b}` : it.t.charAt(0) + it.t.slice(1).toLowerCase();
+const snap = (did, no) => { const i = info(did, no); return { did, no, code: i.code, name: i.name || i.desc || (i.kd && `${i.kd} (no name in CAD)`), crs: i.crs, e: i.e, n: i.n }; };
+const label = i => i.name || i.desc || (i.kd ? `${i.kd} without a name` : 'Unnamed item'), kind = it => it.b ? `Block ${it.b}` : it.t.charAt(0) + it.t.slice(1).toLowerCase();
 const has = (x, did, no) => x.items.some(i => i.did === did && i.no === no);
-const addGeo = (id, g) => { const dup = new Map(); for (const i of g.items) if (i.n && !i.gone) dup.set(i.n, (dup.get(i.n) || 0) + 1); S.geo.set(id, { ...g, idx: new Map(g.items.map(i => [i.no, i])), dup }); const d = disc(id); if (d?.file) cad.prepare(d, g); };
+const addGeo = (id, g) => { const dup = new Map(); for (const i of g.items) if (i.n && !i.gone) dup.set(i.n, (dup.get(i.n) || 0) + 1); S.geo.set(id, { ...g, idx: new Map(g.items.map(i => [i.no, i])), dup, conn: new Map() }); const d = disc(id); if (d?.file) { S.geo.get(id).conn = connect(g.items, d.file.unit, d.kinds); cad.prepare(d, g, i => kindOf(i, d.kinds) === NOTE); } };
+const isTag = i => i.at && i.g.every(q => q.p.length === 2);
+const real = (d, i) => !i.gone && kindOf(i, d.kinds) !== NOTE;
 
 // ---------- load / render ----------
 async function load() {
@@ -65,7 +68,8 @@ function initMap() {
   map.on('click', guard(async e => {
     if (!S.pid || !$('#pinbar').hidden) return; if (!await closeSheet()) return;
     const hits = cad.hit(discs(), e.latlng, map.getZoom()), ll = { lat: e.latlng.lat, lng: e.latlng.lng };
-    if (hits.length === 1) return selectItem(hits[0].did, hits[0].no, false, ll);
+    const named = hits.filter(x => info(x.did, x.no).name);
+    if (hits.length === 1 || named.length === 1) { const top = named[0] || hits[0]; return selectItem(top.did, top.no, false, ll, hits.filter(x => x !== top)); }
     if (hits.length) return sheet('Which item?', h('p.mute', 'More than one item is at this point.'), h('ul.list', hits.map(x => info(x.did, x.no)).map(i => itemRow(i, () => selectItem(i.d.id, i.no, false, ll)))), h('p', h('button', { onclick: () => recordForm(null, { ll }) }, 'Add record here without an item')));
     sel = L.circleMarker(ll, { radius: 7, color: '#0b7285', weight: 3 }).addTo(map);
     sheet('Selected point', coordsDl(ll), earth(ll), h('p.mute', 'No CAD item at this point.'), h('button.primary', { onclick: () => recordForm(null, { ll }) }, 'Add record here'));
@@ -122,30 +126,31 @@ function layersSheet() {
 }
 
 // ---------- items ----------
-function itemRow(i, f) { return h('li', h('button.item', { onclick: f }, sw(i.d), h('span.t', h('b', label(i)), h('small', `${i.code}, ${kind(i.it)} on layer ${i.it.l}`), i.it.gone && h('small', 'Not in the current file')))); }
+function itemRow(i, f) { return h('li', h('button.item', { onclick: f }, sw(i.d), h('span.t', h('b', label(i)), h('small', `${i.kd ? i.kd + ', ' : ''}${i.code}, layer ${i.it.l}`), i.it.gone && h('small', 'Not in the current file')))); }
 function pickItem(title, f, note) {
-  const q = h('input', { type: 'search', placeholder: 'Name, item ID, layer or block', 'aria-label': 'Search items' }), un = h('input', { type: 'checkbox' }), out = h('ul.list'), n = h('p.mute');
-  const run = () => { const t = q.value.trim().toLowerCase(), r = []; let c = 0; for (const d of discs()) for (const it of S.geo.get(d.id)?.items || []) { if (it.gone) continue; const nm = S.names.get(d.id + '/' + it.no) || it.n || ''; if (un.checked && nm) continue; if (t && !`${nm} ${d.code}-${String(it.no).padStart(5, '0')} ${it.l} ${it.b || ''}`.toLowerCase().includes(t)) continue; if (c++ < 60) r.push(info(d.id, it.no)); }
-    n.textContent = c ? `${c} item${c === 1 ? '' : 's'}${c > 60 ? ', first 60 shown. Type to narrow down.' : ''}` : 'No items found.'; out.replaceChildren(...r.map(i => itemRow(i, () => { x.close(); f(i); }))); };
+  const q = h('input', { type: 'search', placeholder: 'Number, type (e.g. manhole), item ID or layer', 'aria-label': 'Search items' }), un = h('input', { type: 'checkbox' }), out = h('ul.list'), n = h('p.mute');
+  const run = () => { const t = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean), r = [[], []]; let c = 0; for (const d of discs()) for (const it of S.geo.get(d.id)?.items || []) { if (!real(d, it)) continue; const nm = S.names.get(d.id + '/' + it.no) || it.n || ''; if (un.checked && nm) continue; const hay = `${nm} ${kindOf(it, d.kinds)} ${(S.geo.get(d.id).conn.get(it.no) || []).map(e => e?.n || '').join(' ')} ${d.code}-${String(it.no).padStart(5, '0')} ${it.l} ${it.b || ''}`.toLowerCase(); if (!t.every(w => hay.includes(w))) continue; c++; const k = nm && t.some(w => nm.toLowerCase().includes(w)) ? 0 : 1; if (r[k].length < 60) r[k].push([d.id, it.no, nm.length]); }
+    r[0].sort((a, b) => a[2] - b[2]);
+    n.textContent = c ? `${c} item${c === 1 ? '' : 's'}${c > 60 ? ', first 60 shown. Type to narrow down.' : ''}` : 'No items found.'; out.replaceChildren(...r.flat().slice(0, 60).map(x => info(x[0], x[1])).map(i => itemRow(i, () => { x.close(); f(i); }))); };
   q.oninput = run; un.onchange = run; const x = dialog(title, [note && h('p', note), q, h('label.check', un, 'Only items without a name'), n, out]); run(); q.focus();
 }
-function selectItem(did, no, zoom, ll) {
+function selectItem(did, no, zoom, ll, also = []) {
   const i = info(did, no); if (!i) return toast('That item is no longer available.', true); clearSel(); const s = cad.shape(did, no);
   if (S.tab !== 'map' && !wide()) { S.tab = 'map'; render(); map.invalidateSize(); }
   if (s) { const g = L.featureGroup(s.paths.map(({ p }) => { const a = []; for (let k = 0; k < p.length; k += 2) a.push(unmerc(p[k], p[k+1])); return a.length === 1 ? L.circleMarker(a[0], { radius: 9, color: '#e0148a', weight: 4, interactive: false }) : L.polyline(a, { color: '#e0148a', weight: 6, opacity: .75, interactive: false }); })); sel = g.addTo(map); }
   const at = toLL(i.crs, i.e, i.n); if (zoom) map.fitBounds(sel ? sel.getBounds() : L.latLngBounds([at, at]), { maxZoom: 21, paddingTopLeft: [40, 40], paddingBottomRight: innerWidth >= 820 ? [460, 40] : [40, innerHeight * .58] });
   const start = photo => recordForm(null, { ll: ll || at, item: { did, no }, photo });
-  const near = !i.name && cad.nearestText(did, no), r = recs().filter(x => has(x, did, no)), o = docs().filter(x => has(x, did, no));
+  const lt = cad.lineTexts(did, no), near = !i.name && !i.desc && cad.nearestText(did, no), r = recs().filter(x => has(x, did, no)), o = docs().filter(x => has(x, did, no));
   const rename = val => { const inp = h('input', { value: val ?? i.name }); dialog('Item name', [i.it.n && h('p', `Name in CAD: ${i.it.n}`), field('Name', inp, 'Kept when the drawing is revised. Leave empty to use the CAD name.')], [['Save', async () => { const id = did + '/' + no, v = inp.value.trim(); if (v && v !== i.it.n) { await db.put('names', { id, name: v }); S.names.set(id, v); } else { await db.write([['names', 'del', id]]); S.names.delete(id); } selectItem(did, no, false, ll); }, 'primary']]); };
   sheet(label(i),
         i.it.gone && h('div.flag.bad', `This item was not found in Rev ${i.it.gone}. Its last known position is shown and its records are kept.`),
-    i.cadUnnamed && h('div.flag', h('b', 'The CAD file gives no name for this item.'), near && near.m < 15 && h('div', `Nearest label in the drawing: “${near.s}”, ${near.m.toFixed(1)} m away. `, h('button.link', { onclick: () => rename(near.s) }, 'Use this as the name…'))),
+    i.cadUnnamed && h('div.flag', h('b', 'The CAD file gives no name for this item.'), i.desc && h('div', 'It is described by the structures at its ends.'), near && near.m < 15 && h('div', `Nearest label in the drawing: “${near.s}”, ${near.m.toFixed(1)} m away. `, h('button.link', { onclick: () => rename(near.s) }, 'Use this as the name…'))),
     i.dup && h('div.flag', 'Another item in this file has the same CAD name. Use the item ID to tell them apart.'),
     h('div.acts', h('button.primary.go', { onclick: guard(() => start('camera')) }, icon('camera'), 'Take photo'), h('button', { onclick: () => start() }, 'Add record'), h('button', { onclick: () => linkSheet(did, no) }, 'Link a document')),
     h('h3', 'Show related'), relatedList(r, o),
-    h('h3', 'Item details'), h('dl', h('dt', 'Item ID'), h('dd', i.code), h('dt', 'Discipline'), h('dd', i.d.name), h('dt', 'Name source'), h('dd', i.src), h('dt', 'CAD type'), h('dd', kind(i.it)), h('dt', 'CAD layer'), h('dd', i.it.l), h('dt', 'Easting'), h('dd', i.e.toFixed(3)), h('dt', 'Northing'), h('dd', i.n.toFixed(3)), h('dt', 'Grid'), h('dd', CRS[i.crs]), h('dt', 'File revision'), h('dd', i.d.file.rev || '–'), Object.entries(i.it.at || {}).map(([k, v]) => [h('dt', k), h('dd', v)])),
-    h('p.mute', i.it.b ? 'Coordinates are the block insertion point.' : 'Coordinates are the mid-point of a line or the centre of a closed shape.'), earth(at), h('button', { onclick: () => rename() }, i.name ? 'Change name' : 'Enter a name'));
-  const s0 = $('#sheet'), hd = s0.querySelector('header'); s0.className = 'sign'; hd.replaceChildren(h('div.plate' + (i.name ? '' : '.none'), h('div', hd.querySelector('h2'), h('p', `${i.code}, ${i.d.name}`)), hd.querySelector('button')));
+    h('h3', 'Item details'), h('dl', h('dt', 'Item ID'), h('dd', i.code), h('dt', 'Type'), h('dd', i.kd || 'Not identified'), i.ends && i.ends.filter(Boolean).map((e, k) => [h('dt', k ? 'And' : 'Connects'), h('dd', h('button.link', { onclick: () => selectItem(did, e.no, true) }, S.names.get(did + '/' + e.no) || e.n))]), lt.length > 0 && [h('dt', 'Label on drawing'), h('dd', lt.join(', '))], h('dt', 'Discipline'), h('dd', i.d.name), h('dt', 'Name source'), h('dd', i.src), h('dt', 'CAD type'), h('dd', kind(i.it)), h('dt', 'CAD layer'), h('dd', i.it.l), h('dt', 'Easting'), h('dd', i.e.toFixed(3)), h('dt', 'Northing'), h('dd', i.n.toFixed(3)), h('dt', 'Grid'), h('dd', CRS[i.crs]), h('dt', 'File revision'), h('dd', i.d.file.rev || '–'), Object.entries(i.it.at || {}).map(([k, v]) => { const m = /^([A-Za-z .]{1,14}):\s*(.+)$/.exec(v); return [h('dt', m ? m[1] : k.replace(/:$/, '')), h('dd', m ? m[2] : v)]; })),
+    h('p.mute', i.it.b && !i.it.ac ? 'Coordinates are the block insertion point.' : 'Coordinates are the mid-point of a line or the centre of a closed shape.'), also.length > 0 && [h('h3', 'Also at this point'), h('ul.list', also.map(x => info(x.did, x.no)).map(o => itemRow(o, () => selectItem(o.d.id, o.no, false, ll))))], earth(at), h('button', { onclick: () => rename() }, i.name ? 'Change name' : 'Enter a name'));
+  const s0 = $('#sheet'), hd = s0.querySelector('header'); s0.className = 'sign'; hd.replaceChildren(h('div.plate' + (i.name || i.desc ? '' : '.none') + (label(i).length > 18 ? '.long' : ''), h('div', hd.querySelector('h2'), h('p', `${i.kd && !i.desc ? i.kd + ', ' : ''}${i.code}, ${i.d.name}`)), hd.querySelector('button')));
 }
 function relatedList(r, o) {
   if (!r.length && !o.length) return h('div.flag.plain', 'No records are linked to this item.');
@@ -264,6 +269,7 @@ function docsView() {
 }
 
 // ---------- project ----------
+const hiddenTypes = s => Object.entries(s || {}).filter(([k]) => !k.startsWith('note block')); // those keep their text on the map
 const switchTo = async id => { S.pid = id; await meta('project', id); Object.assign(S.list, { st: 'All', did: '', type: '', q: '' }); me?.remove(); render(); fit(discs().map(d => d.id)); };
 const newProject = () => { const n = h('input'); dialog('New project', field('Project name', n), [['Create', async () => { if (!n.value.trim()) throw new Error('Enter a project name.'); const p = { id: uid(), name: n.value.trim(), crs: null, seq: 0, created: now() }; await db.put('projects', p); S.projects.push(p); S.tab = 'project'; await switchTo(p.id); }, 'primary']]); };
 function welcome() { return h('div.hero', scene(), h('div.say', h('h1', 'Site Tracker'), h('p', 'Pin observations and NCRs to your CAD layouts, and see every MIR, shop drawing and INR for an item. Everything stays on this device.'), h('div.acts', h('button.primary', { onclick: guard(loadSample) }, 'Try the sample project'), h('button', { onclick: newProject }, 'New project'), h('button', { onclick: guard(restore) }, 'Restore a backup')))); }
@@ -272,8 +278,8 @@ function projectView() {
   return [h('div.row', h('h1.grow', p.name), h('button', { onclick: newProject }, 'New project')), p.sample && h('div.flag', 'Sample project. The layout, records and references are fictional.'),
     S.projects.length > 1 && field('Switch project', h('select', { value: p.id, onchange: e => guard(switchTo)(e.target.value) }, opts(S.projects.map(q => [q.id, q.name])))),
     h('div.row', h('h3.grow', 'Disciplines and base files'), h('button', { onclick: () => discForm() }, 'Add discipline')), !discs().length && h('p', 'Add a discipline, then import its DXF file.'),
-    discs().map(d => { const g = S.geo.get(d.id), live = g?.items.filter(i => !i.gone) || [], un = live.filter(i => !i.n && !S.names.get(d.id + '/' + i.no)).length, sk = Object.entries(d.file?.skipped || {});
-      return h('div.disc', h('div.row', h('span.nm.grow', sw(d), `${d.name} (${d.code})`), h('button', { onclick: () => discForm(d) }, 'Edit'), h('button' + (d.file ? '' : '.primary'), { onclick: guard(() => importDxf(d)) }, d.file ? 'Replace file' : 'Import DXF')),
+    discs().map(d => { const g = S.geo.get(d.id), live = g?.items.filter(i => real(d, i)) || [], un = live.filter(i => !i.n && !S.names.get(d.id + '/' + i.no)).length, sk = hiddenTypes(d.file?.skipped);
+      return h('div.disc', h('div.row', h('span.nm.grow', sw(d), `${d.name} (${d.code})`), h('button', { onclick: () => discForm(d) }, 'Edit'), d.file && h('button', { onclick: () => layerTypes(d) }, 'Layer types'), h('button' + (d.file ? '' : '.primary'), { onclick: guard(() => importDxf(d)) }, d.file ? 'Replace file' : 'Import DXF')),
         d.file ? h('div', h('p', `Rev ${d.file.rev || '–'}, imported ${fd(d.file.at)}. ${live.length} items.`), h('small', d.file.name, h('br'), `${CRS[d.file.crs]}, ${UNITS[d.file.unit].toLowerCase()}`), un > 0 && h('div.flag', `${un} item${un > 1 ? 's have' : ' has'} no name in the CAD file.`), sk.length > 0 && h('div.flag', 'Not shown from this file: ' + sk.map(([k, v]) => `${v} × ${k}`).join(', ')), d.history?.length > 0 && h('details', h('summary', 'Revision history'), h('ul', d.history.map(q => h('li', `Rev ${q.rev || '–'}, ${q.name}, ${fd(q.at)}`))))) : h('p.mute', 'No base file.')); }),
     h('h3', 'Backup'), h('p', S.meta.lastBackup ? `Last backup: ${fdt(S.meta.lastBackup)}.` : 'No backup made on this device yet.', ' Data exists only in this browser, so clearing browser data or losing the device loses it. Keep backups somewhere else.'),
     h('div.row', h('button.primary', { onclick: guard(async () => { toast('Preparing backup…'); saveFile(await makeBackup(), `site-tracker-backup_${today()}.zip`, () => meta('lastBackup', now()).then(render)); }) }, 'Back up everything'), h('button', { onclick: guard(restore) }, 'Restore a backup'), h('button', { onclick: guard(() => exportXlsx(recs())) }, 'Export to Excel')),
@@ -286,28 +292,37 @@ function discForm(d) {
     const C = c.value.trim().toUpperCase(); if (!n.value.trim() || !/^[A-Z0-9]{1,5}$/.test(C)) throw new Error('Enter a name and a short code of 1 to 5 letters or numbers.'); if (!d && discs().some(q => q.code === C)) throw new Error('That short code is already used.');
     const x = d || { id: uid(), pid: S.pid, code: C, showCad: true, showPins: true, hide: {}, next: 1, history: [] }; x.name = n.value.trim(); x.color = k.value; await db.put('disciplines', x); if (!d) S.discs.push(x); render(); }, 'primary']]);
 }
-const parse = (buf, onP) => new Promise((ok, no) => { const w = new DxfWorker(); w.onmessage = ({ data }) => { if (data.p != null) return onP?.(data.p); w.terminate(); data.err ? no(new Error(data.err)) : ok(data.ok); }; w.onerror = () => { w.terminate(); setTimeout(() => { try { ok(parseDxf(decodeDxf(buf), onP)); } catch (e) { no(e); } }, 50); }; w.postMessage(buf); }); // some browsers block workers for files opened from disk: read on the page instead
-async function commitFile(d, dxf, file, match) { // writes geometry and discipline together, so a failure leaves the old revision intact
+// One row per CAD layer with a suggested meaning; returns the user's choices.
+function typeRows(items, now = {}) {
+  const by = {}; for (const i of items) if (!i.gone) (by[i.l] ||= []).push(i); const pick = {};
+  const el = h('div', Object.keys(by).sort((a, b) => by[b].length - by[a].length).map(l => { pick[l] = h('select', { value: now[l] || guessLayer(l, by[l]), 'aria-label': `Type of layer ${l}` }, opts(KINDS)); return h('div.lt', h('span', h('b', l), h('small', `${by[l].length} item${by[l].length > 1 ? 's' : ''}`)), pick[l]); }));
+  return { el, get: () => Object.fromEntries(Object.entries(pick).map(([l, s]) => [l, s.value])) };
+}
+function layerTypes(d) { const g = S.geo.get(d.id), t = typeRows(g.items, d.kinds); dialog(`Layer types, ${d.name}`, [h('p', `Say what each CAD layer contains. “${NOTE}” is drawn but cannot be selected.`), t.el], [['Save types', async () => { d.kinds = t.get(); await db.put('disciplines', d); addGeo(d.id, g); render(); toast('Layer types saved'); }, 'primary']]); }
+const parse = async (file, onP) => { const buf = await file.arrayBuffer(); return new Promise((ok, no) => { const w = new DxfWorker(); w.onmessage = ({ data }) => { if (data.p != null) return onP?.(data.p); w.terminate(); data.err ? no(new Error(data.err)) : ok(data.ok); }; w.onerror = () => { w.terminate(); setTimeout(async () => { try { ok(parseDxf(decodeDxf(await file.arrayBuffer()), onP)); } catch (e) { no(e); } }, 50); }; w.postMessage(buf, [buf]); }); }; // some browsers block workers for files opened from disk: read on the page instead
+async function commitFile(d, dxf, file, match, kinds) { // writes geometry and discipline together, so a failure leaves the old revision intact
   const a = applyMatch(match, d, file.rev || file.name), old = d.file;
   if (old && (old.crs !== file.crs || old.unit !== file.unit)) for (const it of a.items) if (it.gone) { const cv = (x, y) => { const q = fromLL(file.crs, toLL(old.crs, x * old.unit, y * old.unit)); return [q.e / file.unit, q.n / file.unit]; }; it.a = cv(...it.a); it.g = it.g.map(({ p, c }) => { const o = []; for (let k = 0; k < p.length; k += 2) o.push(...cv(p[k], p[k+1])); return { p: o, c }; }); }
+  // Bare number labels from an earlier import now belong to their symbol; keep one only if a record points to it.
+  a.items = a.items.filter(i => !(i.gone && isTag(i) && ![...recs(), ...docs()].some(x => has(x, d.id, i.no))));
   const hide = { ...d.hide }; for (const [l, v] of Object.entries(dxf.layers)) if (!(l in hide) && v.off) hide[l] = true;
-  const nd = { ...d, next: a.next, hide, showCad: true, history: old ? [...(d.history || []), old] : d.history || [], file: { ...file, at: now(), skipped: dxf.skipped } }, geo = { id: d.id, items: a.items, texts: dxf.texts, layers: dxf.layers }, p = project().crs ? null : { ...project(), crs: file.crs };
+  const nd = { ...d, next: a.next, hide, kinds, showCad: true, history: old ? [...(d.history || []), old] : d.history || [], file: { ...file, at: now(), skipped: dxf.skipped } }, geo = { id: d.id, items: a.items, texts: dxf.texts, notes: dxf.notes, layers: dxf.layers }, p = project().crs ? null : { ...project(), crs: file.crs };
   await db.write([['disciplines', 'put', nd], ['geometry', 'put', geo], ...(p ? [['projects', 'put', p]] : [])]);
-  S.discs = S.discs.map(q => q.id === d.id ? nd : q); if (p) S.projects = S.projects.map(q => q.id === p.id ? p : q); addGeo(d.id, geo); return a.summary;
+  S.discs = S.discs.map(q => q.id === d.id ? nd : q); if (p) S.projects = S.projects.map(q => q.id === p.id ? p : q); addGeo(d.id, geo); a.summary.removed = a.summary.removed.filter(n => S.geo.get(d.id).idx.has(n)); return a.summary;
 }
 async function importDxf(d) {
-  const [f] = await pickFile('.dxf,.dwg'); if (!f) return; toast('Reading drawing…'); const dxf = await parse(await f.arrayBuffer(), p => toast(`Reading drawing… ${p}%`)); toast('Drawing read');
+  const [f] = await pickFile('.dxf,.dwg'); if (!f) return; toast('Reading drawing…'); const dxf = await parse(f, p => toast(`Reading drawing… ${p}%`)); toast('Drawing read');
   if (!dxf.items.length) throw new Error('No selectable items were found in this file’s model space.');
-  const old = d.file, ex = extent(dxf.items), r = v => v.map(n => n.toLocaleString('en', { maximumFractionDigits: 2 })).join(' to '), crs = h('select', opts(Object.entries(CRS), 'Choose…')), unit = h('select', opts(Object.entries(UNITS), 'Choose…')), rev = h('input'), out = h('div'), un = dxf.items.filter(i => !i.n).length; let m = null;
+  const old = d.file, ex = extent(dxf.items), r = v => v.map(n => n.toLocaleString('en', { maximumFractionDigits: 2 })).join(' to '), crs = h('select', opts(Object.entries(CRS), 'Choose…')), unit = h('select', opts(Object.entries(UNITS), 'Choose…')), rev = h('input'), out = h('div'), nn = dxf.items.filter(i => i.n).length, types = typeRows(dxf.items, d.kinds); let m = null;
   const check = () => { m = null; if (!crs.value || !unit.value) return out.replaceChildren(); const file = { crs: crs.value, unit: +unit.value }, ll = toLL(file.crs, ex.mid[0] * file.unit, ex.mid[1] * file.unit), ok = Number.isFinite(ll.lat) && inQatar(ll), parts = [ok ? h('div.flag.ok', `With these settings the drawing falls in Qatar, near ${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}. Check it against the base map after import.`) : h('div.flag.bad', 'With these settings the drawing does not fall in Qatar. The coordinate system or units are probably wrong, or the drawing uses local coordinates.')];
-    if (Number.isFinite(ll.lat)) { m = matchItems(old ? S.geo.get(d.id).items : [], old || file, dxf.items, file); if (old) { const gone = m.gone.filter(i => !i.gone), hit = gone.filter(i => [...recs(), ...docs()].some(x => has(x, d.id, i.no))), mv = m.pairs.filter(p => p.moved > .05).length, k = m.pairs.filter(p => p.old).length;
+    if (Number.isFinite(ll.lat)) { m = matchItems(old ? S.geo.get(d.id).items : [], old || file, dxf.items, file); if (old) { const gone = m.gone.filter(i => !i.gone && (!isTag(i) || [...recs(), ...docs()].some(x => has(x, d.id, i.no)))), hit = gone.filter(i => [...recs(), ...docs()].some(x => has(x, d.id, i.no))), mv = m.pairs.filter(p => p.moved > .05).length, k = m.pairs.filter(p => p.old).length;
       parts.push(h('div.flag', h('b', 'Compared with the current file: '), `${k} items keep their ID (${mv} moved), ${m.pairs.length - k} new, ${gone.length} no longer in the drawing.`, h('br'), 'All records, photos and pins stay where they are.'), hit.length > 0 && h('div.flag.bad', h('b', 'Items with linked records that are not in the new file: '), hit.map(i => `${label(info(d.id, i.no))} (${code(d.id, i.no)})`).join(', '), '. Their records are kept and flagged so you can relink them.')); } }
     out.replaceChildren(...parts.filter(Boolean)); };
   crs.onchange = unit.onchange = check;
-  dialog(old ? `Replace ${d.name} file` : `Import ${d.name} file`, [h('dl', h('dt', 'File'), h('dd', f.name), h('dt', 'Items'), h('dd', `${dxf.items.length} (${un} without a name)`), h('dt', 'X range'), h('dd', r(ex.x)), h('dt', 'Y range'), h('dd', r(ex.y)), h('dt', 'Units in file'), h('dd', INSUNITS[dxf.insunits] || 'Not stated')),
-    Object.keys(dxf.skipped).length > 0 && h('div.flag', 'Cannot be shown: ' + Object.entries(dxf.skipped).map(([k, v]) => `${v} × ${k}`).join(', ')), field('Revision', rev, old ? `Current: Rev ${old.rev || '–'}` : null),
-    field('Coordinate system', crs, 'Confirm from the drawing notes or the surveyor.' + (old ? ` The current file uses ${CRS[old.crs]}.` : '')), field('Drawing units', unit), out],
-    [['Import', async () => { if (!m) throw new Error('Choose a coordinate system and units that place the drawing on the map.'); const s = await commitFile(d, dxf, { name: f.name, rev: rev.value.trim(), crs: crs.value, unit: +unit.value }, m); S.tab = 'map'; render(); fit([d.id]); toast(old ? `Replaced. ${s.kept} items kept their ID, ${s.added} new, ${s.removed.length} removed.` : `${s.added} items imported`); }, 'primary']]);
+  dialog(old ? `Replace ${d.name} file` : `Import ${d.name} file`, [h('dl', h('dt', 'File'), h('dd', f.name), h('dt', 'Items'), h('dd', `${dxf.items.length.toLocaleString('en')}, of which ${nn.toLocaleString('en')} have a number or name`), h('dt', 'X range'), h('dd', r(ex.x)), h('dt', 'Y range'), h('dd', r(ex.y)), h('dt', 'Units in file'), h('dd', INSUNITS[dxf.insunits] || 'Not stated')),
+    hiddenTypes(dxf.skipped).length > 0 && h('div.flag', 'Cannot be shown: ' + hiddenTypes(dxf.skipped).map(([k, v]) => `${v} × ${k}`).join(', ')), field('Revision', rev, old ? `Current: Rev ${old.rev || '–'}` : null),
+    field('Coordinate system', crs, 'Confirm from the drawing notes or the surveyor.' + (old ? ` The current file uses ${CRS[old.crs]}.` : '')), field('Drawing units', unit), out, h('h3', 'What each layer contains'), h('p.mute', `These are suggestions from the layer and block names. Correct any that are wrong. “${NOTE}” is drawn but cannot be selected.`), types.el],
+    [['Import', async () => { if (!m) throw new Error('Choose a coordinate system and units that place the drawing on the map.'); const s = await commitFile(d, dxf, { name: f.name, rev: rev.value.trim(), crs: crs.value, unit: +unit.value }, m, types.get()); S.tab = 'map'; render(); fit([d.id]); toast(old ? `Replaced. ${s.kept} items kept their ID, ${s.added} new, ${s.removed.length} removed.` : `${s.added} items imported`); }, 'primary']]);
 }
 async function restore() {
   const [f] = await pickFile('.zip,application/zip'); if (!f) return; const { info: b, ops } = await readBackup(f), n = S.recs.length;
@@ -317,7 +332,7 @@ async function restore() {
 async function loadSample() {
   toast('Loading sample…'); const p = { id: uid(), name: 'Sample project (fictional)', sample: true, crs: 'EPSG:2932', seq: 4, created: now() }; await db.put('projects', p); S.projects.push(p); S.pid = p.id; await meta('project', p.id); const D = {};
   for (const [n, c, raw, k] of [['Storm water', 'SW', sSW, 0], ['Potable water', 'PW', sPW, 1], ['Roads', 'RD', sRD, 2]]) {
-    const d = { id: uid(), pid: p.id, code: c, name: n, color: COLORS[k], showCad: true, showPins: true, hide: {}, next: 1, history: [] }; S.discs.push(d); await db.put('disciplines', d); const dxf = await parse(new TextEncoder().encode(raw).buffer), file = { name: `SAMPLE-${n.replace(' ', '-')}-RevA.dxf`, rev: 'A', crs: 'EPSG:2932', unit: 1 }; await commitFile(d, dxf, file, matchItems([], file, dxf.items, file)); D[c] = { id: d.id, f: q => S.geo.get(d.id).items.find(i => i.n === q).no };
+    const d = { id: uid(), pid: p.id, code: c, name: n, color: COLORS[k], showCad: true, showPins: true, hide: {}, next: 1, history: [] }; S.discs.push(d); await db.put('disciplines', d); const dxf = await parse(new Blob([raw])), file = { name: `SAMPLE-${n.replace(' ', '-')}-RevA.dxf`, rev: 'A', crs: 'EPSG:2932', unit: 1 }; await commitFile(d, dxf, file, matchItems([], file, dxf.items, file), Object.fromEntries(Object.keys(dxf.layers).map(l => [l, dxf.items.filter(i => i.l === l)]).filter(x => x[1].length).map(([l, a]) => [l, guessLayer(l, a)]))); D[c] = { id: d.id, f: q => S.geo.get(d.id).items.find(i => i.n === q).no };
   }
   const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }, rec = (k, type, c, item, desc, party, due, st) => { const s = snap(D[c].id, D[c].f(item)); return { id: uid(), pid: p.id, no: 'R-000' + k, type, ref: '', desc, did: D[c].id, party, due, status: st, closed: st === 'Closed' ? now() : null, remarks: '', ll: toLL(s.crs, s.e, s.n), items: [s], photos: [], created: now() }; };
   const R = [rec(1, 'Observation', 'SW', 'SW-MH-02', 'Sample: debris inside manhole, to be cleaned.', 'Sample Subcontractor A', day(5), 'Open'), rec(2, 'NCR', 'SW', 'SW-MH-05', 'Sample: cover frame damaged.', 'Sample Subcontractor A', day(-3), 'Open'), rec(3, 'Observation', 'PW', 'GV-02', 'Sample: valve marker missing.', 'Sample Subcontractor B', '', 'Open'), rec(4, 'Observation', 'RD', 'LP-04', 'Sample: temporary barrier reinstated.', 'Sample Subcontractor C', day(-10), 'Closed')];

@@ -9,7 +9,7 @@ export function decodeDxf(buf) {
   let enc = 'utf-8';
   if (ver < 'AC1021') enc = cp ? 'windows-' + cp : 'windows-1252';
   let dec; try { dec = new TextDecoder(enc); } catch { dec = new TextDecoder('windows-1252'); }
-  return dec.decode(u8);
+  return { u8, dec };
 }
 
 const D2R = Math.PI / 180;
@@ -63,57 +63,63 @@ const first = (e, c, def) => { for (const p of e.g) if (p[0] === c) return p[1];
 const num = (e, c, def = 0) => { const v = first(e, c); const f = v === undefined ? def : parseFloat(v); return Number.isFinite(f) ? f : def; };
 const all = (e, c) => e.g.filter(p => p[0] === c).map(p => parseFloat(p[1]));
 // Attribute tags accepted as an item's name, best first.
-const TAGS = [/^(NAME|ID|ITEM_?ID|ASSET_?ID|TAG|MARK|LABEL)$/i, /(NAME|_?ID|TAG|MARK|LABEL)$/i, /(^|_)(NO|NUM|NUMBER|REF)\.?$/i];
+const TAGS = [/^(NAME|ID|ITEM[-_ ]?ID|ASSET[-_ ]?ID|TAG|MARK|LABEL):?$/i, /(NAME|[-_ ]ID|TAG|MARK|LABEL):?$/i, /(^|[-_ .])(NO|NUM|NUMBER|REF)[.:]*$/i];
 
-export function parseDxf(text, onProgress = () => {}) {
-  const lines = text.split(/\r\n|\n|\r/), N = lines.length - 1;
-  let i = 0;
-  const code = () => parseInt(lines[i], 10);
-  const val = () => lines[i + 1];
-  if (!/SECTION/.test(text.slice(0, 5000))) throw new Error('This does not look like a DXF file.');
-  const readEnt = () => { // positioned on a 0-code
-    const e = { type: val().trim(), g: [] }; i += 2;
-    while (i < N && code() !== 0) { e.g.push([code(), lines[i + 1]]); i += 2; }
+// Codes never used here; leaving them out keeps very large files within a phone's memory.
+const DROP = c => c >= 1000 || c === 100 || c === 102 || c === 330 || c === 360 || c === 310;
+export function parseDxf({ u8, dec }, onProgress = () => {}) {
+  const N = u8.length; let pos = 0, c0 = 0, vs = 0, ve = 0, more = true;
+  const line = () => { const s = pos; let e = u8.indexOf(10, pos); if (e < 0) e = N; pos = e + 1; return e > s && u8[e - 1] === 13 ? e - 1 : e; };
+  const step = () => { // reads one code/value pair
+    if (pos >= N) { more = false; return; }
+    let s = pos, e = line(), n = 0, neg = false; for (; s < e; s++) { const b = u8[s]; if (b === 45) neg = true; else if (b > 47 && b < 58) n = n * 10 + b - 48; } c0 = neg ? -n : n;
+    if (pos >= N) { more = false; return; } vs = pos; ve = line();
+  };
+  const code = () => c0, val = () => { let o = ''; if (ve - vs < 40) { for (let k = vs; k < ve; k++) { if (u8[k] > 127) return dec.decode(u8.subarray(vs, ve)); o += String.fromCharCode(u8[k]); } return o; } return dec.decode(u8.subarray(vs, ve)); };
+  step(); if (!more || c0 !== 0 && c0 !== 999) throw new Error('This does not look like a DXF file.');
+  const readEnt = keep => { // positioned on a 0-code
+    const e = { type: val().trim(), g: [] }; step();
+    while (more && c0 !== 0) { if (keep !== false && !DROP(c0)) e.g.push([c0, val()]); step(); }
     return e;
   };
   const readEntities = stop => {
     const list = [];
-    while (i < N) {
+    while (more) {
       if (stop.includes(val().trim())) break;
       const e = readEnt();
       if (e.type === 'POLYLINE' || (e.type === 'INSERT' && num(e, 66) === 1)) {
         e.kids = [];
-        while (i < N && val().trim() !== 'SEQEND' && ['VERTEX', 'ATTRIB'].includes(val().trim())) e.kids.push(readEnt());
-        if (i < N && val().trim() === 'SEQEND') readEnt();
+        while (more && ['VERTEX', 'ATTRIB'].includes(val().trim())) e.kids.push(readEnt());
+        if (more && val().trim() === 'SEQEND') readEnt(false);
       }
       list.push(e);
-      if (list.length % 5000 === 0) onProgress(Math.round(100 * i / N));
+      if (list.length % 2000 === 0) onProgress(Math.round(100 * pos / N));
     }
+    if (!more) throw new Error('This DXF is incomplete: it ends in the middle of the drawing. Please export or copy it again.');
     return list;
   };
   let insunits = null, ents = [], sawEntities = false; const layers = {}, blocks = {};
-  while (i < N) {
-    if (code() === 0 && val().trim() === 'SECTION') {
-      i += 2; const name = val().trim(); i += 2;
+  while (more && !sawEntities) {
+    if (c0 === 0 && val().trim() === 'SECTION') {
+      step(); const name = val().trim(); step();
       if (name === 'HEADER') {
-        while (i < N && !(code() === 0)) { if (code() === 9 && val().trim() === '$INSUNITS') { insunits = parseInt(lines[i + 3], 10); } i += 2; }
+        while (more && c0 !== 0) { if (c0 === 9 && val().trim() === '$INSUNITS') { step(); insunits = parseInt(val(), 10); } step(); }
       } else if (name === 'TABLES') {
-        while (i < N && val().trim() !== 'ENDSEC') {
-          if (code() === 0 && val().trim() === 'LAYER') { const e = readEnt(); layers[uni(first(e, 2, '0'))] = { off: num(e, 62, 7) < 0 || !!(num(e, 70) & 1) }; }
-          else i += 2;
+        while (more) {
+          if (c0 === 0) { const t = val().trim(); if (t === 'ENDSEC') break; if (t === 'LAYER') { const e = readEnt(); layers[uni(first(e, 2, '0'))] = { off: num(e, 62, 7) < 0 || !!(num(e, 70) & 1) }; continue; } }
+          step();
         }
       } else if (name === 'BLOCKS') {
-        while (i < N && val().trim() !== 'ENDSEC') {
-          if (code() === 0 && val().trim() === 'BLOCK') {
-            const b = readEnt(); b.ents = readEntities(['ENDBLK', 'ENDSEC']); blocks[first(b, 2, '').toUpperCase()] = b;
-          } else i += 2;
+        while (more) {
+          if (c0 === 0) { const t = val().trim(); if (t === 'ENDSEC') break; if (t === 'BLOCK') { const b = readEnt(); b.ents = readEntities(['ENDBLK', 'ENDSEC']); blocks[first(b, 2, '').toUpperCase()] = b; continue; } }
+          step();
         }
       } else if (name === 'ENTITIES') { sawEntities = true; ents = readEntities(['ENDSEC']); }
-    } else i += 2;
+    } else step();
   }
   if (!sawEntities) throw new Error('No drawing entities section was found in this DXF.');
 
-  const skipped = {}, items = [], texts = [];
+  const skipped = {}, texts = [], notes = []; let items = [];
   const skip = t => { skipped[t] = (skipped[t] || 0) + 1; };
   const tf = (M, p) => { const o = new Array(p.length); for (let k = 0; k < p.length; k += 2) { o[k] = M[0]*p[k]+M[2]*p[k+1]+M[4]; o[k+1] = M[1]*p[k]+M[3]*p[k+1]+M[5]; } return o; };
   const ocs = (e, M) => num(e, 230, 1) < 0 ? mul(M, [-1, 0, 0, 1, 0, 0]) : M;
@@ -159,6 +165,8 @@ export function parseDxf(text, onProgress = () => {}) {
         const q = [10, 11, 12, 13].filter(c => first(e, c) !== undefined).map(c => [num(e, c), num(e, c + 10)]);
         if (e.type !== '3DFACE' && q.length === 4) [q[2], q[3]] = [q[3], q[2]]; q.push(q[0]); return [{ p: tf(e.type === '3DFACE' ? M : m, q.flat()), c: 1 }];
       }
+      case 'HATCH': return hatch(e).map(q => ({ p: tf(m, q), c: 1, f: 1 }));
+      case 'LEADER': { const xs = all(e, 10), ys = all(e, 20); if (xs.length > 1) notes.push({ p: tf(M, xs.flatMap((x, k) => [x, ys[k]])), l: layer }); return []; }
       case 'INSERT': {
         const b = blocks[first(e, 2, '').toUpperCase()]; if (!b) { skip('INSERT (block missing)'); return []; }
         if (depth > 8) return [];
@@ -190,8 +198,14 @@ export function parseDxf(text, onProgress = () => {}) {
     let a;
     if (e.type === 'INSERT') a = tf(ocs(e, I), [num(e, 10), num(e, 20)]);
     if (!paths.length) { if (e.type !== 'INSERT' || !blocks[first(e, 2, '').toUpperCase()]?.ents.length) continue; paths.push({ p: a }); }
+    if (e.type === 'HATCH') paths.sort((p, q) => q.p.length - p.p.length);
+    let ctr = 0;
+    if (e.type === 'INSERT' && paths.some(q => q.p.length > 2)) { // some blocks are inserted far from where they draw: use the drawn centre
+      let x0 = 1/0, x1 = -1/0, y0 = 1/0, y1 = -1/0; for (const { p } of paths) for (let k = 0; k < p.length; k += 2) { x0 = Math.min(x0, p[k]); x1 = Math.max(x1, p[k]); y0 = Math.min(y0, p[k+1]); y1 = Math.max(y1, p[k+1]); }
+      const m = Math.max(x1 - x0, y1 - y0); if (a[0] < x0 - m || a[0] > x1 + m || a[1] < y0 - m || a[1] > y1 + m) { a = [(x0 + x1) / 2, (y0 + y1) / 2]; ctr = 1; }
+    }
     a ||= anchor(paths[0]);
-    const it = { t: e.type, l, h: first(e, 5, '').trim(), a, g: paths };
+    const it = { t: e.type, l, h: first(e, 5, '').trim(), a, g: paths }; if (ctr) it.ac = 1;
     if (e.type === 'INSERT') {
       it.b = first(e, 2, '');
       const at = {}; for (const k of e.kids || []) { const v = plain(first(k, 1, '')); if (v) at[first(k, 2, '')] = v; }
@@ -201,8 +215,9 @@ export function parseDxf(text, onProgress = () => {}) {
     }
     items.push(it);
   }
+  items = joinLabels(items, insunits, skip);
   for (const it of items) if (!layers[it.l]) layers[it.l] = { off: false };
-  return { insunits, layers, items, texts, skipped };
+  return { insunits, layers, items, texts, notes, skipped };
 }
 
 function anchor({ p, c }) { // centre of closed shapes, mid-length of open ones
@@ -210,4 +225,48 @@ function anchor({ p, c }) { // centre of closed shapes, mid-length of open ones
   let L = 0; for (let k = 2; k < p.length; k += 2) L += Math.hypot(p[k]-p[k-2], p[k+1]-p[k-1]);
   let r = L / 2; for (let k = 2; k < p.length; k += 2) { const d = Math.hypot(p[k]-p[k-2], p[k+1]-p[k-1]); if (d && r <= d) return [p[k-2]+(p[k]-p[k-2])*r/d, p[k-1]+(p[k+1]-p[k-1])*r/d]; r -= d; }
   return [p[0], p[1]];
+}
+
+// Boundary loops of a hatch: polylines, or edges made of lines, arcs, ellipses and splines.
+function hatch(e) {
+  const g = e.g, out = []; let i = g.findIndex(p => p[0] === 91); if (i < 0) return out;
+  let left = parseInt(g[i++][1], 10); const f = k => parseFloat(g[k][1]);
+  const take = c => { while (i < g.length && g[i][0] !== c) i++; return i < g.length ? f(i++) : NaN; };
+  while (left-- > 0 && i < g.length) {
+    const flag = take(92);
+    if (flag & 2) {
+      const bul = take(72), closed = take(73), n = take(93), v = [];
+      for (let k = 0; k < n && i < g.length; k++) { const q = [take(10), take(20), 0]; if (bul && g[i]?.[0] === 42) q[2] = f(i++); v.push(q); }
+      out.push(bulged(v, 1)); continue;
+    }
+    const n = take(93), p = [];
+    for (let k = 0; k < n && i < g.length; k++) {
+      const t = take(72);
+      if (t === 1) p.push(take(10), take(20), take(11), take(21));
+      else if (t === 2 || t === 3) {
+        const cx = take(10), cy = take(20), ax = t === 3 ? take(11) : 0, ay = t === 3 ? take(21) : 0, r = take(40); let a = take(50) * D2R, b = take(51) * D2R; const ccw = take(73);
+        if (!ccw) { a = -a; b = -b; } p.push(...(t === 2 ? arcPts(cx, cy, r, a, b) : tfm([ax, ay, -ay * r, ax * r, cx, cy], arcPts(0, 0, 1, a, b))));
+      } else if (t === 4) {
+        const deg = take(94), rat = take(73); take(74); const nk = take(95), nc = take(96), kn = [], cp = [], w = []; for (let q = 0; q < nk; q++) kn.push(take(40)); for (let q = 0; q < nc; q++) { cp.push([take(10), take(20)]); if (rat && g[i]?.[0] === 42) w.push(f(i++)); }
+        if (kn.length === cp.length + deg + 1) p.push(...spline(deg, kn, cp, w));
+      }
+    }
+    if (p.length) { p.push(p[0], p[1]); out.push(p); }
+  }
+  return out.filter(p => p.length > 4);
+}
+const tfm = (M, p) => { const o = []; for (let k = 0; k < p.length; k += 2) o.push(M[0]*p[k]+M[2]*p[k+1]+M[4], M[1]*p[k]+M[3]*p[k+1]+M[5]); return o; };
+// Many drawings carry an item's number in a separate callout block inserted at the item's own coordinates.
+// Such a label gives its name to the symbol at that point. A label with no symbol there stays selectable as a point.
+function joinLabels(items, units, skip) {
+  const tol = .3 * ({ 4: 1000, 5: 100, 1: 39.37, 2: 3.281 }[units] || 1), isLabel = i => i.at && i.g.every(q => q.p.length === 2), grid = new Map(), key = (x, y) => Math.floor(x / tol) + '|' + Math.floor(y / tol);
+  for (const i of items) if (!isLabel(i) && !i.n && (i.b || i.g[0].c)) { const k = key(...i.a); grid.has(k) ? grid.get(k).push(i) : grid.set(k, [i]); }
+  return items.filter(i => {
+    if (!isLabel(i)) return true;
+    if (!i.n) { skip('note block without a number (its text is shown)'); return false; }
+    let best, bd = tol; const cx = Math.floor(i.a[0] / tol), cy = Math.floor(i.a[1] / tol);
+    for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (const h of grid.get((cx + x) + '|' + (cy + y)) || []) { const d = Math.hypot(h.a[0] - i.a[0], h.a[1] - i.a[1]); if (!h.n && d <= bd) { bd = d; best = h; } }
+    if (!best) { i.lb = 1; return true; }
+    best.n = i.n; best.nt = i.nt; best.at = i.at; best.nl = i.l; return false;
+  });
 }
