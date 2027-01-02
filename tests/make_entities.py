@@ -14,6 +14,8 @@ gb=d.blocks.new('SINGLE GULLY',base_point=(0,0)); gb.add_lwpolyline([(9000,9000)
 m.add_blockref('SINGLE GULLY',(20-9000.5,103-9000.5),dxfattribs={'layer':'X_SW_GL'})
 q=d.blocks.new('U99'); q.add_point((0,0)); q.add_attdef('G-NO',(1,1)); m.add_blockref('U99',(20,103),dxfattribs={'layer':'X_SW_ATT'}).add_auto_attribs({'G-NO':'G/20'})
 m.add_lwpolyline([(0,100),(40,100)],dxfattribs={'layer':'X_SW'}); m.add_lwpolyline([(20,103),(20,100)],dxfattribs={'layer':'X_SW_GC'})
+for s,o in (('LINE MH/0',4.2),('300Ø (HDPE)',2.4),('L=40.000m',-2.2)): m.add_text(s,height=1.2,dxfattribs={'layer':'X_SW_T'}).set_placement((20,100+o),align=__import__('ezdxf').enums.TextEntityAlignment.CENTER)
+m.add_text('L=33.000m',height=1.2,dxfattribs={'layer':'X_SW_T'}).set_placement((20,140),align=__import__('ezdxf').enums.TextEntityAlignment.CENTER)
 r=[]
 for e in es:
     x=bbox.extents([e] if e.dxftype()!='INSERT' or e.mcount==1 else list(e.multi_insert()),fast=False); r.append(dict(h=e.dxf.handle,t=e.dxftype(),b=[x.extmin.x,x.extmin.y,x.extmax.x,x.extmax.y]))

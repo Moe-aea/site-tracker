@@ -1,4 +1,5 @@
 // DXF reader: text -> selectable items + annotation text. Coordinates stay in the file's own units.
+import { labelLines } from './linelabels.js';
 export function decodeDxf(buf) {
   const u8 = new Uint8Array(buf);
   const head = new TextDecoder('latin1').decode(u8.subarray(0, 20000));
@@ -216,6 +217,7 @@ export function parseDxf({ u8, dec }, onProgress = () => {}) {
     items.push(it);
   }
   items = joinLabels(items, insunits, skip);
+  labelLines(items, texts, { 4: 1000, 5: 100, 1: 39.37, 2: 3.281 }[insunits] || 1);
   for (const it of items) if (!layers[it.l]) layers[it.l] = { off: false };
   return { insunits, layers, items, texts, notes, skipped };
 }

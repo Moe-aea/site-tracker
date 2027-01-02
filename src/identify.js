@@ -1,6 +1,6 @@
 // Works out what an item is, and which named structures a pipe runs between. Layer meanings are suggestions until the user confirms them on import.
 export const NOTE = 'Drawing note';
-export const KINDS = ['Manhole', 'Catch basin', 'Gully', 'Pipe', 'Gully connection', 'Chamber', 'Tank', 'Pump', 'End cap', 'Valve', 'Hydrant', 'Duct', 'Kerb', 'Road', 'Light pole', 'Other', NOTE];
+export const KINDS = ['Manhole', 'Catch basin', 'Gully', 'Pipe', 'Force main', 'Gully connection', 'Chamber', 'Tank', 'Pump', 'End cap', 'Valve', 'Hydrant', 'Duct', 'Kerb', 'Road', 'Light pole', 'Other', NOTE];
 const words = s => ' ' + String(s || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ') + ' ';
 const RULES = [[/ (MH|MTMH|MANHOLE|MANHOLES) /, 'Manhole'], [/ (CB|CATCH|CATCHPIT|ICH) /, 'Catch basin'], [/ (GC) /, 'Gully connection'], [/ (GULLY|GULLIES|GL) /, 'Gully'], [/ (VALVE|GV) /, 'Valve'], [/ (HYDRANT|FH) /, 'Hydrant'], [/ (LIGHT|POLE|LP) /, 'Light pole'], [/ (HTANK|TANK) /, 'Tank'], [/ (PUMP|PU) /, 'Pump'], [/ (END CAP) /, 'End cap'], [/ (CHAMBER) /, 'Chamber'], [/ (DUCT|DUCTS) /, 'Duct'], [/ (KERB) /, 'Kerb'], [/ (PIPE|MAIN) /, 'Pipe']];
 const NOTES = / (ATT|TEXT|FLOW|GRID|PROF|TABLE|DIM|DEFPOINTS|VIEWPORT|HP|18TEXT|70TEXT) |TEXT /;
@@ -13,8 +13,8 @@ export function guessLayer(name, items) {
   const open = items.filter(i => !i.b && !i.g[0].c).length; if (open > items.length * .7 && / (SGW|SW|SEW|FS|STORM|DRAIN|WATER|PW|TSE) /.test(words(name))) return 'Pipe';
   const c = {}; for (const i of items) { const o = own(i); if (o) c[o] = (c[o] || 0) + 1; } const top = Object.entries(c).sort((a, b) => b[1] - a[1])[0]; return top && top[1] > items.length / 2 ? top[0] : 'Other';
 }
-export const kindOf = (it, kinds) => { const l = kinds?.[it.l]; if (l === NOTE && !it.n) return NOTE; return own(it) || (l && l !== 'Other' && l !== NOTE ? l : ''); };
-const LINE = new Set(['Pipe', 'Gully connection', 'Duct']);
+export const kindOf = (it, kinds) => { const l = kinds?.[it.l]; if (l === NOTE && !it.n) return NOTE; if (/FORCE MAIN/i.test(it.sz || '')) return 'Force main'; return own(it) || (l && l !== 'Other' && l !== NOTE ? l : ''); };
+const LINE = new Set(['Pipe', 'Force main', 'Gully connection', 'Duct']);
 // Ends are matched only to named structures within 1.2 m of the line's end point.
 export function connect(items, unit, kinds) {
   const T = 1.2 / unit, grid = new Map(), cell = (x, y) => Math.floor(x / T) + '|' + Math.floor(y / T), out = new Map();

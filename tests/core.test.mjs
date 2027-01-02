@@ -30,6 +30,7 @@ test('separate number labels name their symbols, and pipes know their ends', () 
   for (const n of ['MH/0', 'MH/40', 'G/20']) assert.equal(by(n).length, 1, n); assert.equal(by('MH/40')[0].t, 'HATCH'); assert.equal(by('G/20')[0].b, 'SINGLE GULLY'); near(by('G/20')[0].a[0], 20, .001); near(by('G/20')[0].a[1], 103, .001);
   const L = {}; for (const i of d.items) (L[i.l] ||= []).push(i); const K = Object.fromEntries(Object.entries(L).map(([l, a]) => [l, guessLayer(l, a)])); assert.equal(K.X_SW_MH, 'Manhole'); assert.equal(K.X_SW_GL, 'Gully'); assert.equal(K.X_SW, 'Pipe'); assert.equal(K.X_SW_GC, 'Gully connection');
   const c = connect(d.items, 1, K), p = d.items.find(i => i.l === 'X_SW'); assert.deepEqual(c.get(p.no).map(e => e.n), ['MH/0', 'MH/40']); assert.equal(kindOf(by('G/20')[0], K), 'Gully'); assert.equal(d.notes.length, 2);
+  assert.equal(p.ln, 'MH/0'); assert.equal(p.sz, '300Ø (HDPE)'); assert.equal(p.len, 'L=40.000m'); assert.equal(p.lv, 1); assert.equal(d.items.filter(i => i.ln || i.len).length, 1); // a length with no line beside it is not attached
 });
 test('a cut-off file is refused', () => { const b = fs.readFileSync(new URL('../samples/SAMPLE-Storm-Water-RevA.dxf', import.meta.url)); assert.throws(() => parseDxf(decodeDxf(b.subarray(0, b.lastIndexOf('INSERT')))), /incomplete/); });
 test('log dates are read exactly, and unclear ones are never guessed', () => {
